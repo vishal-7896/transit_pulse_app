@@ -67,6 +67,46 @@ limiter = Limiter(
 def ratelimit_handler(e):
     return jsonify({"error": "Too many requests. Please wait a moment before trying again."}), 429
 
+PUBLIC_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://browser.sentry-cdn.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://apis.google.com; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: https:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://*.ingest.us.sentry.io https://www.google.com https://www.gstatic.com https://www.recaptcha.net; "
+    "frame-src 'self' https://www.google.com https://www.recaptcha.net https://*.firebaseapp.com; "
+    "worker-src 'self'; "
+    "manifest-src 'self'; "
+    "frame-ancestors 'self'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+ADMIN_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    "frame-ancestors 'self'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+@app.after_request
+def set_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)")
+    if is_prod:
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.path.startswith("/admin"):
+        response.headers.setdefault("Content-Security-Policy", ADMIN_CSP)
+    elif not response.mimetype.startswith("application/json"):
+        response.headers.setdefault("Content-Security-Policy", PUBLIC_CSP)
+    return response
+
 init_admin(app, limiter=limiter)
 
 FRONTEND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend")
@@ -396,8 +436,10 @@ def post_sighting():
         return jsonify({"error": "direction must be 'forward' or 'return'."}), 400
 
     crowd_level = data.get('crowd_level')
-    if crowd_level is not None and crowd_level not in ('empty', 'standing', 'packed'):
-        return jsonify({"error": "crowd_level must be one of: empty, standing, packed."}), 400
+    if crowd_level == 'standing':
+        crowd_level = 'moderate'
+    if crowd_level is not None and crowd_level not in ('empty', 'moderate', 'packed'):
+        return jsonify({"error": "crowd_level must be one of: empty, moderate, packed."}), 400
 
     raw_operator_id = data.get('operator_id')
     operator_id = None

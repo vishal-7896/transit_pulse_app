@@ -1,5 +1,6 @@
-from flask import redirect, url_for, request, flash, session as flask_session
+from flask import redirect, url_for, request, flash, abort, session as flask_session
 from flask_admin import Admin, AdminIndexView, expose
+from flask_admin.form import SecureForm
 try:
     import flask_admin.contrib.sqla._types as _fa_types
     if not hasattr(_fa_types, 'T_SESSION'):
@@ -16,6 +17,7 @@ from alchemy_models import engine, Route, Stop, RouteStop, Operator, User, Sight
 
 import os
 import hmac
+import secrets
 from werkzeug.security import check_password_hash
 from dotenv import load_dotenv
 
@@ -40,7 +42,17 @@ def credentials_ok(username, password):
             and check_password_hash(ADMIN_PASSWORD_HASH, password or ""))
 
 
+def get_admin_csrf_token():
+    token = flask_session.get("admin_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        flask_session["admin_csrf_token"] = token
+    return token
+
+
 class SecureModelView(ModelView):
+    form_base_class = SecureForm
+
     def is_accessible(self):
         return flask_session.get("is_admin", False)
 
@@ -63,44 +75,56 @@ class SecureAdminIndexView(AdminIndexView):
 
     @expose("/login", methods=["GET", "POST"])
     def login_view(self):
+        error_html = ""
         if request.method == "POST":
+            expected_csrf = flask_session.get("admin_csrf_token", "")
+            submitted_csrf = request.form.get("csrf_token", "")
+            if not expected_csrf or not hmac.compare_digest(submitted_csrf, expected_csrf):
+                abort(403)
+
             username = request.form.get("username", "")
             password = request.form.get("password", "")
 
             if credentials_ok(username, password):
                 flask_session["is_admin"] = True
+                flask_session["admin_csrf_token"] = secrets.token_urlsafe(32)
                 next_url = request.args.get("next") or ""
                 if not next_url.startswith("/") or next_url.startswith("//"):
                     next_url = url_for(".index")
                 return redirect(next_url)
             else:
                 flash("Invalid credentials", "error")
+                error_html = '<p class="err">Invalid username or password.</p>'
 
-        return """
+        csrf_token = get_admin_csrf_token()
+        return f"""
         <!doctype html>
         <html>
         <head>
             <title>Admin Login — TransitPulse</title>
             <style>
-                body { font-family: sans-serif; display: flex; justify-content: center;
+                body {{ font-family: sans-serif; display: flex; justify-content: center;
                        align-items: center; height: 100vh; margin: 0;
-                       background: #1a1a2e; color: #e0e0e0; }
-                .box  { background: #16213e; padding: 40px; border-radius: 12px;
-                        box-shadow: 0 4px 20px rgba(0,0,0,0.4); width: 320px; }
-                h2    { margin-top: 0; text-align: center; color: #00d4ff; }
-                input { width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #333;
+                       background: #1a1a2e; color: #e0e0e0; }}
+                .box  {{ background: #16213e; padding: 40px; border-radius: 12px;
+                        box-shadow: 0 4px 20px rgba(0,0,0,0.4); width: 320px; }}
+                h2    {{ margin-top: 0; text-align: center; color: #00d4ff; }}
+                .err  {{ color: #ff6b6b; font-size: 13px; text-align: center; margin: 6px 0; }}
+                input {{ width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #333;
                         border-radius: 6px; background: #0f3460; color: #fff;
-                        box-sizing: border-box; font-size: 14px; }
-                button { width: 100%; padding: 12px; margin-top: 12px; border: none;
+                        box-sizing: border-box; font-size: 14px; }}
+                button {{ width: 100%; padding: 12px; margin-top: 12px; border: none;
                          border-radius: 6px; background: #00d4ff; color: #1a1a2e;
-                         font-weight: bold; font-size: 15px; cursor: pointer; }
-                button:hover { background: #00b8d9; }
+                         font-weight: bold; font-size: 15px; cursor: pointer; }}
+                button:hover {{ background: #00b8d9; }}
             </style>
         </head>
         <body>
             <div class="box">
                 <h2>🚌 TransitPulse Admin</h2>
+                {error_html}
                 <form method="POST">
+                    <input type="hidden" name="csrf_token" value="{csrf_token}">
                     <input type="text" name="username" placeholder="Username" required>
                     <input type="password" name="password" placeholder="Password" required>
                     <button type="submit">Login</button>
@@ -113,6 +137,7 @@ class SecureAdminIndexView(AdminIndexView):
     @expose("/logout")
     def logout_view(self):
         flask_session.pop("is_admin", None)
+        flask_session.pop("admin_csrf_token", None)
         return redirect(url_for(".login_view"))
 
 

@@ -14,6 +14,10 @@ serviceAccountKey.json
 *.db
 *.sqlite3
 transitpulse.db
+backups/
+*.sql
+*.dump
+transitpulse_backup_*.json.gz
 
 # Virtual environments
 venv/
