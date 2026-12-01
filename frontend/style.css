@@ -583,23 +583,66 @@ h3 { font-weight: 700; }
 .sheet-status { margin-top: 10px; font-weight: 700; font-size: 15px; }
 .sheet-close { display: block; width: 100%; margin-top: 18px; padding: 14px; border: 2px solid var(--ink); border-radius: 13px; font-weight: 700; font-size: 16px; color: var(--ink); transition: background var(--ease); }
 .sheet-close:hover { background: rgba(26, 35, 48, .08); }
-.thanks-toast { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(6, 9, 13, .74); opacity: 0; transition: opacity 220ms ease; }
-.thanks-toast.is-visible { opacity: 1; }
-.thanks-card { position: relative; width: min(340px, 100%); padding: 26px 22px 20px; background: var(--paper); color: var(--ink); border-radius: 18px; text-align: center; cursor: pointer; transform: translateY(14px) scale(.98); transition: transform 240ms ease; }
-.thanks-toast.is-visible .thanks-card { transform: none; }
-.thanks-spark { display: none; }
-.thanks-check { width: 58px; height: 58px; margin: 0 auto 10px; border-radius: 50%; border: 2.5px solid var(--stamp); display: grid; place-items: center; color: var(--stamp); transform: rotate(-8deg); }
-.thanks-check svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 34; stroke-dashoffset: 34; animation: tpCheck 420ms 120ms ease forwards; }
-@keyframes tpCheck { to { stroke-dashoffset: 0; } }
-.thanks-card > strong { display: block; font-family: var(--display); font-weight: 800; font-size: 38px; line-height: 1; }
-.thanks-card > p { margin: 8px auto 0; max-width: 250px; font-size: 15.5px; color: var(--ink-soft); }
-.thanks-card > small { display: block; margin-top: 14px; font-size: 12.5px; color: var(--ink-soft); }
-.thanks-badges { margin-top: 18px; padding-top: 16px; border-top: 2px dashed rgba(26, 35, 48, .28); }
-.thanks-badges-title { font-size: 15px; font-weight: 700; }
-.thanks-badge-row { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; width: 104px; margin-top: 8px; font-size: 14px; font-weight: 700; line-height: 1.2; }
-.thanks-badge-row .stampsvg { width: 70px; height: 70px; }
-.thanks-badges-link { display: block; margin-top: 16px; padding: 14px; border-radius: 12px; background: var(--ink); color: var(--paper); font-weight: 700; font-size: 16px; transition: background var(--ease); }
-.thanks-badges-link:hover { background: #26334a; }
+.thanks-toast { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 18px; background: rgba(6, 9, 13, .74); }
+.thanks-toast.is-closing { opacity: 0; transition: opacity 180ms ease; }
+.thanks-beat { position: absolute; width: 0; height: 0; opacity: .01; pointer-events: none; }
+.thanks-ticket { position: relative; isolation: isolate; width: min(340px, 100%); background: var(--paper); color: var(--ink); border-radius: 18px; font-family: var(--body); text-align: left; }
+.thanks-ticket-top { position: relative; padding: 20px 22px; }
+.thanks-brand { display: flex; align-items: center; gap: 9px; font: 800 19px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; }
+.thanks-brand-icon { display: block; width: 30px; height: 30px; border-radius: 8px; }
+.thanks-ticket h2 { margin: 20px 0 0; font: 800 38px/.98 var(--display); letter-spacing: .01em; text-transform: uppercase; text-wrap: balance; }
+.thanks-ticket-copy { margin: 10px 0 0; color: var(--ink-soft); font-size: 14.5px; line-height: 1.45; max-width: 30ch; }
+.thanks-ticket dl { margin: 18px 0 0; padding-bottom: 92px; }
+.thanks-kv { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px dotted rgba(26, 35, 48, .45); font-size: 14px; }
+.thanks-kv dt { color: var(--ink-soft); flex-shrink: 0; }
+.thanks-kv dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; max-width: 65%; overflow-wrap: anywhere; }
+.thanks-conductor-stamp {
+  position: absolute; right: 10px; bottom: 16px; width: 236px; height: auto; display: block;
+  mix-blend-mode: multiply; pointer-events: none; transform-origin: 50% 50%;
+  transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, -6deg));
+}
+.thanks-tear { border-top: 2px dashed rgba(26, 35, 48, .55); margin: 0 14px; }
+.thanks-badges { display: flex; align-items: center; gap: 12px; padding: 14px 22px 10px; text-align: left; }
+.thanks-badge-icons { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.thanks-badge-icons .stampsvg { width: 46px; height: 46px; }
+.thanks-badge-meta { min-width: 0; flex: 1; }
+.thanks-badges-title { font: 800 20px/1.05 var(--display); letter-spacing: .03em; text-transform: uppercase; color: var(--ink); }
+.thanks-badge-copy { margin-top: 2px; color: var(--ink-soft); font-size: 13.5px; line-height: 1.35; }
+.thanks-badges-link { color: var(--stamp); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.thanks-badges-link:hover { opacity: .8; }
+.thanks-ticket-foot { padding: 6px 22px 22px; }
+.thanks-done-btn {
+  width: 100%; background: var(--ink); color: var(--paper); border: 0; border-radius: 10px; padding: 12px;
+  font: 800 18px/1 var(--display); letter-spacing: .08em; text-transform: uppercase;
+  transition: transform 150ms ease, opacity 150ms ease;
+}
+.thanks-done-btn:hover { opacity: .9; }
+.thanks-done-btn:active { transform: scale(.97); }
+.thanks-done-btn:focus-visible { outline-color: var(--stamp); }
+.thanks-toast.is-playing { animation: tpVeil 200ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.thanks-toast.is-playing .thanks-ticket { animation: tpTicketSlam 560ms linear both; will-change: transform, opacity; }
+.thanks-toast.is-playing .thanks-conductor-stamp {
+  animation:
+    tpStampMove 320ms linear 200ms both,
+    tpStampFade 90ms cubic-bezier(0.23, 1, 0.32, 1) 200ms both;
+  will-change: transform, opacity;
+}
+.thanks-toast.is-playing .thanks-beat { animation: tpStampBeat 420ms linear both; }
+@keyframes tpVeil { from { opacity: 0; } }
+@keyframes tpStampBeat { from { opacity: .01; } to { opacity: .02; } }
+@keyframes tpTicketSlam {
+  0% { opacity: 0; transform: translateY(14px) scale(.97); animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+  36% { opacity: 1; transform: none; }
+  75% { transform: none; animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+  84% { transform: translateY(2.5px); animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+  100% { transform: none; }
+}
+@keyframes tpStampMove {
+  0% { transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, -6deg)) scale(2.15); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+  69% { transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, -6deg)) scale(.95); animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+  100% { transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--rot, -6deg)) scale(1); }
+}
+@keyframes tpStampFade { from { opacity: 0; } }
 @media (max-width: 380px) {
   .stop-details { margin-left: 0; padding: 16px 14px 14px; }
   #sighting-picker .direction-button { padding: 12px 8px; }
@@ -619,7 +662,7 @@ h3 { font-weight: 700; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  .thanks-check svg { stroke-dashoffset: 0; }
+  .thanks-toast.is-playing, .thanks-toast.is-playing .thanks-ticket, .thanks-toast.is-playing .thanks-conductor-stamp, .thanks-toast.is-playing .thanks-beat { animation: none; }
 }
 .profile-meta { white-space: pre-line; }
 .privacy-consent-text {

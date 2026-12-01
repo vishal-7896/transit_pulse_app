@@ -1365,7 +1365,7 @@
           picker.remove();
           stopCountdown();
           startCooldown();
-          showThankYou(sightingResult && sightingResult.new_badges);
+          showThankYou(sightingResult && sightingResult.new_badges, stop, isOrigin);
           button.disabled = true;
           button.textContent = "Reported • wait 3 min";
           button.classList.add("is-cooldown");
@@ -1405,64 +1405,298 @@
     }
 
     var thanksTimer = null;
-    function showThankYou(newBadges) {
+    var stampScale = (window.devicePixelRatio || 1) >= 2 ? 3 : 2;
+    var stampW = 260 * stampScale;
+    var stampH = 96 * stampScale;
+    var stampCache = [];
+    var stampLastIdx = -1;
+    var stampPrepPromise = null;
+
+    function stampHash(x, y, s) {
+      var h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1013904223);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967296;
+    }
+
+    function stampNoise(x, y, s) {
+      var xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+      var u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      var a = stampHash(xi, yi, s), b = stampHash(xi + 1, yi, s), c = stampHash(xi, yi + 1, s), d = stampHash(xi + 1, yi + 1, s);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    }
+
+    function stampRoundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function bakeStampVariant(variant) {
+      var ink = [42, 69, 196];
+      var src = document.createElement("canvas");
+      src.width = stampW;
+      src.height = stampH;
+      var c = src.getContext("2d");
+      var inkCss = "rgb(" + ink.join(",") + ")";
+      c.strokeStyle = inkCss;
+      c.fillStyle = inkCss;
+      c.lineJoin = "round";
+      c.lineWidth = 5.5 * stampScale;
+      stampRoundRect(c, 4 * stampScale, 4 * stampScale, 252 * stampScale, 88 * stampScale, 7 * stampScale);
+      c.stroke();
+      c.lineWidth = 2.4 * stampScale;
+      stampRoundRect(c, 13 * stampScale, 13 * stampScale, 234 * stampScale, 70 * stampScale, 3 * stampScale);
+      c.stroke();
+
+      c.font = '800 ' + (40 * stampScale) + 'px "Barlow Condensed", "Arial Narrow", sans-serif';
+      c.textAlign = "center";
+      c.textBaseline = "alphabetic";
+      var txt = "SIGHTING LOGGED";
+      var w = c.measureText(txt).width;
+      var sx = w > 0 ? Math.max(0.7, Math.min(1.15, (206 * stampScale) / w)) : 1;
+      c.save();
+      c.translate(130 * stampScale, 62 * stampScale);
+      c.scale(sx, 1);
+      c.fillText(txt, 0, 0);
+      c.restore();
+
+      var sd = c.getImageData(0, 0, stampW, stampH).data;
+      var out = c.createImageData(stampW, stampH);
+      var od = out.data;
+      var seed = 11 + variant * 37;
+      var amp = 0.55 * stampScale;
+      var blockSize = 8;
+      var bw = Math.ceil(stampW / blockSize);
+      var bh = Math.ceil(stampH / blockSize);
+      var occ = new Uint8Array(bw * bh);
+      var x, y;
+      for (y = 0; y < stampH; y++) {
+        for (x = 0; x < stampW; x++) {
+          if (sd[(y * stampW + x) * 4 + 3] > 8) {
+            occ[((y / blockSize) | 0) * bw + ((x / blockSize) | 0)] = 1;
+          }
+        }
+      }
+      var near = new Uint8Array(bw * bh);
+      var bx, by, i, j;
+      for (by = 0; by < bh; by++) {
+        for (bx = 0; bx < bw; bx++) {
+          for (j = -1; j <= 1; j++) {
+            for (i = -1; i <= 1; i++) {
+              var nx = bx + i, ny = by + j;
+              if (nx >= 0 && ny >= 0 && nx < bw && ny < bh && occ[ny * bw + nx]) {
+                near[by * bw + bx] = 1;
+              }
+            }
+          }
+        }
+      }
+      for (y = 0; y < stampH; y++) {
+        for (x = 0; x < stampW; x++) {
+          if (!near[((y / blockSize) | 0) * bw + ((x / blockSize) | 0)]) continue;
+          var dx = (stampNoise(x / (4 * stampScale), y / (4 * stampScale), seed) - 0.5) * 2 * amp;
+          var dy = (stampNoise(x / (4 * stampScale), y / (4 * stampScale), seed + 3) - 0.5) * 2 * amp;
+          var px = Math.round(x + dx), py = Math.round(y + dy);
+          if (px < 0 || py < 0 || px >= stampW || py >= stampH) continue;
+          var a = sd[(py * stampW + px) * 4 + 3];
+          if (!a) continue;
+          var m = 1.5 * stampNoise(x / (10 * stampScale), y / (12 * stampScale), seed + 21) + 0.35;
+          m = m < 0.72 ? 0.72 : m > 1 ? 1 : m;
+          if (stampHash(x, y, seed + 40) < 0.012) m *= 0.55;
+          var o = (y * stampW + x) * 4;
+          od[o] = ink[0];
+          od[o + 1] = ink[1];
+          od[o + 2] = ink[2];
+          od[o + 3] = a * m;
+        }
+      }
+      var res = document.createElement("canvas");
+      res.width = stampW;
+      res.height = stampH;
+      res.getContext("2d").putImageData(out, 0, 0);
+      stampCache[variant] = res;
+      return res;
+    }
+
+    function prepareStampCache() {
+      if (stampPrepPromise) return stampPrepPromise;
+      var fontWait = (document.fonts && document.fonts.load)
+        ? Promise.race([
+            Promise.all([
+              document.fonts.load('800 40px "Barlow Condensed"', "SIGHTING LOGGED"),
+              document.fonts.load('400 15px "Public Sans"')
+            ]),
+            new Promise(function (r) { window.setTimeout(r, 1200); })
+          ]).catch(function () {})
+        : Promise.resolve();
+      stampPrepPromise = fontWait.then(function () {
+        if (!stampCache[0]) {
+          bakeStampVariant(0);
+          [1, 2].forEach(function (v, n) {
+            window.setTimeout(function () {
+              if (!stampCache[v]) bakeStampVariant(v);
+            }, 120 + n * 160);
+          });
+        }
+      });
+      return stampPrepPromise;
+    }
+
+    window.setTimeout(prepareStampCache, 250);
+
+    function showThankYou(newBadges, reportedStop, isOriginSighting) {
       var old = document.getElementById("thanks-toast");
       if (old) old.remove();
       window.clearTimeout(thanksTimer);
 
       var unlocked = Array.isArray(newBadges) ? newBadges : [];
+      var nowTime = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      var stopLabel = getDisplayValue(reportedStop && reportedStop.name, "Selected stop");
+      var routeLabel = getDisplayValue(routeName, "Bus route");
 
       var el = document.createElement("div");
       el.id = "thanks-toast";
       el.className = "thanks-toast";
-      el.setAttribute("role", "status");
-      el.setAttribute("aria-live", "polite");
+      el.setAttribute("role", "dialog");
+      el.setAttribute("aria-modal", "true");
+      el.setAttribute("aria-labelledby", "thanks-ticket-title");
+
       el.innerHTML =
-        '<div class="thanks-card">' +
-          '<span class="thanks-spark"></span><span class="thanks-spark"></span><span class="thanks-spark"></span>' +
-          '<span class="thanks-spark"></span><span class="thanks-spark"></span>' +
-          '<div class="thanks-check"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 17 L13.5 23 L25 10"/></svg></div>' +
-          '<strong>Thank you</strong>' +
-          '<p>Your sighting just made someone\u2019s wait a little shorter.</p>' +
-          '<small>Tap to close</small>' +
+        '<i class="thanks-beat" aria-hidden="true"></i>' +
+        '<div class="thanks-ticket">' +
+          '<div class="thanks-ticket-top">' +
+            '<div class="thanks-brand">' +
+              '<img class="thanks-brand-icon" src="icons/icon.svg" width="30" height="30" alt="">' +
+              '<span>TransitPulse</span>' +
+            '</div>' +
+            '<h2 id="thanks-ticket-title"></h2>' +
+            '<p class="thanks-ticket-copy"></p>' +
+            '<dl>' +
+              '<div class="thanks-kv"><dt>Route</dt><dd class="js-ticket-route"></dd></div>' +
+              '<div class="thanks-kv"><dt>Seen at</dt><dd class="js-ticket-stop"></dd></div>' +
+              '<div class="thanks-kv"><dt>Time</dt><dd class="js-ticket-time"></dd></div>' +
+            '</dl>' +
+            '<canvas class="thanks-conductor-stamp" aria-hidden="true"></canvas>' +
+          '</div>' +
+          '<div class="thanks-ticket-foot">' +
+            '<button class="thanks-done-btn" type="button">Done</button>' +
+          '</div>' +
         '</div>';
 
+      el.querySelector("#thanks-ticket-title").textContent = isOriginSighting ? "Departure logged" : "Thanks for the update";
+      el.querySelector(".thanks-ticket-copy").textContent = isOriginSighting
+        ? "Riders ahead on the route now know this bus has departed."
+        : "Riders at the next stops can now see this bus is on its way.";
+      el.querySelector(".js-ticket-route").textContent = routeLabel;
+      el.querySelector(".js-ticket-stop").textContent = stopLabel;
+      el.querySelector(".js-ticket-time").textContent = nowTime;
+
+      var ticketEl = el.querySelector(".thanks-ticket");
+      var footEl = el.querySelector(".thanks-ticket-foot");
+      var doneBtn = el.querySelector(".thanks-done-btn");
+      var stampCanvas = el.querySelector(".thanks-conductor-stamp");
+      stampCanvas.width = stampW;
+      stampCanvas.height = stampH;
+
       if (unlocked.length) {
-        var card = el.querySelector(".thanks-card");
+        var tear = document.createElement("div");
+        tear.className = "thanks-tear";
+        tear.setAttribute("aria-hidden", "true");
+        ticketEl.insertBefore(tear, footEl);
+
         var box = document.createElement("div");
         box.className = "thanks-badges";
+
+        var icons = document.createElement("div");
+        icons.className = "thanks-badge-icons";
+        unlocked.slice(0, 3).forEach(function (b, i) {
+          if (window.TransitPulseBadgeArt) {
+            icons.appendChild(window.TransitPulseBadgeArt.stamp(b.id, true, window.TransitPulseBadgeArt.tilt(i * 3)));
+          }
+        });
+        box.appendChild(icons);
+
+        var meta = document.createElement("div");
+        meta.className = "thanks-badge-meta";
+
         var heading = document.createElement("p");
         heading.className = "thanks-badges-title";
-        heading.textContent = unlocked.length === 1 ? "New badge unlocked" : "New badges unlocked";
-        box.appendChild(heading);
-        unlocked.forEach(function (b, i) {
-          var row = document.createElement("div");
-          row.className = "thanks-badge-row";
-          if (window.TransitPulseBadgeArt) {
-            row.appendChild(window.TransitPulseBadgeArt.stamp(b.id, true, window.TransitPulseBadgeArt.tilt(i * 3)));
-          }
-          var text = document.createElement("span");
-          text.textContent = b.name;
-          row.appendChild(text);
-          box.appendChild(row);
-        });
+        heading.textContent = unlocked.length === 1 ? "Badge unlocked" : unlocked.length + " badges unlocked";
+        meta.appendChild(heading);
+
+        var copy = document.createElement("p");
+        copy.className = "thanks-badge-copy";
+        var names = unlocked.map(function (b) { return b.name; }).join(", ");
+        copy.appendChild(document.createTextNode(names + " · "));
         var link = document.createElement("a");
         link.className = "thanks-badges-link";
         link.href = "profile.html";
-        link.textContent = "See my badges";
-        box.appendChild(link);
-        card.insertBefore(box, card.querySelector("small"));
+        link.textContent = "See badges →";
+        copy.appendChild(link);
+        meta.appendChild(copy);
+
+        box.appendChild(meta);
+        ticketEl.insertBefore(box, footEl);
       }
+
+      el.style.setProperty("--rot", (-(4 + Math.random() * 4)).toFixed(1) + "deg");
+      el.style.setProperty("--dx", ((Math.random() - 0.5) * 10).toFixed(1) + "px");
+      el.style.setProperty("--dy", ((Math.random() - 0.5) * 6).toFixed(1) + "px");
+
       document.body.appendChild(el);
+
+      function triggerHaptic() {
+        if (typeof navigator.vibrate === "function") {
+          try { navigator.vibrate([25, 35, 15]); } catch (e) {}
+        }
+      }
+
+      el.addEventListener("animationend", function (e) {
+        if (e.animationName === "tpStampBeat") {
+          triggerHaptic();
+        }
+      });
 
       function hide() {
         window.clearTimeout(thanksTimer);
-        el.classList.remove("is-visible");
-        window.setTimeout(function () { el.remove(); }, 260);
+        document.removeEventListener("keydown", onKeyDown);
+        el.classList.add("is-closing");
+        window.setTimeout(function () { el.remove(); }, 180);
       }
-      el.querySelector(".thanks-card").addEventListener("click", hide);
-      window.requestAnimationFrame(function () { el.classList.add("is-visible"); });
-      thanksTimer = window.setTimeout(hide, unlocked.length ? 6500 : 3600);
+
+      function onKeyDown(e) {
+        if (e.key === "Escape") hide();
+      }
+
+      doneBtn.addEventListener("click", hide);
+      el.addEventListener("click", function (e) {
+        if (e.target === el) hide();
+      });
+      document.addEventListener("keydown", onKeyDown);
+
+      var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      prepareStampCache().then(function () {
+        var ready = [];
+        for (var idx = 0; idx < 3; idx++) {
+          if (stampCache[idx] && idx !== stampLastIdx) ready.push(idx);
+        }
+        var chosenIdx = ready.length ? ready[Math.floor(Math.random() * ready.length)] : 0;
+        stampLastIdx = chosenIdx;
+        var chosenBitmap = stampCache[chosenIdx] || bakeStampVariant(0);
+        stampCanvas.getContext("2d").drawImage(chosenBitmap, 0, 0);
+
+        if (reducedMotion) {
+          triggerHaptic();
+        } else {
+          void el.offsetWidth;
+          el.classList.add("is-playing");
+        }
+      });
     }
 
     function showInlineInstruction(message) {
