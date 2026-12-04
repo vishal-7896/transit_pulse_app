@@ -59,6 +59,11 @@ class RouteStop(Base):
     stop: Mapped["Stop"] = relationship(back_populates="route_stops")
     sightings: Mapped[List["Sighting"]] = relationship(back_populates="route_stop")
 
+    def __str__(self):
+        stop_name = self.stop.name if self.stop else f"Stop #{self.stop_id}"
+        route_name = self.route.name if self.route else f"Route #{self.route_id}"
+        return f"{stop_name} ({route_name} #{self.stop_order})"
+
 class User(Base):
     __tablename__ = "user"
 
@@ -70,6 +75,11 @@ class User(Base):
 
     sightings: Mapped[List["Sighting"]] = relationship(back_populates="user")
     favorites: Mapped[List["UserFavorite"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+    def __str__(self):
+        if self.name and self.phone:
+            return f"{self.name} ({self.phone})"
+        return self.name or self.phone or f"User #{self.id}"
 
 class UserFavorite(Base):
     __tablename__ = "user_favorite"

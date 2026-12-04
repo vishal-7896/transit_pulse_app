@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import inspect
 import os
 import hmac
 import secrets
@@ -678,6 +679,13 @@ class SightingAdmin(SecureModelView):
     column_list = ["id", "route_stop", "user", "operator", "direction", "service_type", "crowd_level", "is_trip_confirmation", "seen_at"]
     column_filters = ["direction", "service_type", "crowd_level", "is_trip_confirmation", "seen_at"]
     column_default_sort = ("seen_at", True)
+    column_formatters = {
+        "service_type": lambda v, c, m, p: (
+            "Kaushambi Shuttle" if m.service_type == "shuttle"
+            else "Anand Vihar Long-Haul" if m.service_type == "long_haul"
+            else "—"
+        )
+    }
     form_choices = {
         "direction": [("forward", "Forward"), ("return", "Return")],
         "service_type": [("shuttle", "Kaushambi Shuttle"), ("long_haul", "Anand Vihar Long-Haul")],
@@ -722,11 +730,10 @@ def init_admin(app, limiter=None):
     index_view = SecureAdminIndexView()
     if limiter:
         index_view.login_view = limiter.limit("5 per minute; 20 per hour")(index_view.login_view)
-    admin = Admin(
-        app,
-        name="TransitPulse Admin",
-        index_view=index_view
-    )
+    admin_kwargs = {"name": "TransitPulse Admin", "index_view": index_view}
+    if "template_mode" in inspect.signature(Admin.__init__).parameters:
+        admin_kwargs["template_mode"] = "bootstrap4"
+    admin = Admin(app, **admin_kwargs)
     @app.teardown_appcontext
     def shutdown_session(exception=None):
         db_session.remove()

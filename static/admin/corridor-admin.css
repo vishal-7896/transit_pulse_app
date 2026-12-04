@@ -404,7 +404,7 @@ main {
 }
 
 .rs .bv.z {
-  opacity: .5;
+  opacity: .82;
 }
 
 .rs .bar {
@@ -605,8 +605,8 @@ main h3 span {
 }
 
 .hb .bar.part {
-  background: repeating-linear-gradient(45deg, var(--accd) 0 3px, transparent 3px 6px);
-  border: 1px solid var(--accd);
+  background: rgba(216, 198, 144, 0.22);
+  border: 1px dashed var(--acc);
 }
 
 .hb .hl {
@@ -861,43 +861,56 @@ main h3 span {
 }
 
 .tp-crud .nav-tabs {
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 16px;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  gap: 8px;
 }
 
-.tp-crud .nav-tabs .nav-link {
+.tp-crud .nav-tabs .nav-link,
+.tp-crud .nav-tabs > li > a {
   color: var(--muted);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px 6px 0 0;
+  border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
   padding: 8px 14px;
+  display: block;
 }
 
-.tp-crud .nav-tabs .nav-link:hover {
+.tp-crud .nav-tabs .nav-link:hover,
+.tp-crud .nav-tabs > li > a:hover {
   color: var(--text);
+  background: transparent;
   border-color: var(--line);
 }
 
-.tp-crud .nav-tabs .nav-link.active {
-  background: var(--plane);
-  color: var(--acc);
-  border-color: var(--line) var(--line) var(--plane);
+.tp-crud .nav-tabs .nav-link.active,
+.tp-crud .nav-tabs > li.active > a,
+.tp-crud .nav-tabs > li.active > a:hover,
+.tp-crud .nav-tabs > li.active > a:focus {
+  background: var(--plane) !important;
+  color: var(--acc) !important;
+  border-color: var(--line) !important;
 }
 
 .tp-crud .table {
-  color: var(--text);
-  background: var(--side);
-  border: 1px solid var(--line);
+  color: var(--text) !important;
+  background: var(--side) !important;
+  border: 1px solid var(--line) !important;
   margin-bottom: 16px;
 }
 
 .tp-crud .table thead th {
-  background: var(--plane);
-  color: var(--muted);
-  border-color: var(--line);
+  background: var(--plane) !important;
+  color: var(--muted) !important;
+  border-color: var(--line) !important;
   font-size: 11px;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -906,23 +919,44 @@ main h3 span {
 }
 
 .tp-crud .table thead th a {
-  color: var(--acc);
+  color: var(--acc) !important;
 }
 
 .tp-crud .table td,
 .tp-crud .table th {
-  border-color: var(--line);
+  border-color: var(--line) !important;
   vertical-align: middle;
   font-size: 13.5px;
+  padding: 12px 14px !important;
+  color: var(--text) !important;
+  background-color: transparent !important;
 }
 
-.tp-crud .table-striped tbody tr:nth-of-type(odd) {
-  background-color: rgba(22, 32, 43, 0.48);
+.tp-crud .table-striped tbody tr:nth-of-type(odd),
+.tp-crud .table-striped tbody tr:nth-child(odd),
+.tp-crud .table-striped tbody > tr:nth-of-type(odd) > td,
+.tp-crud .table-striped tbody > tr:nth-of-type(odd) > th,
+.tp-crud .table-striped tbody > tr:nth-child(odd) > td,
+.tp-crud .table-striped tbody > tr:nth-child(odd) > th {
+  background-color: #131c26 !important;
+  color: var(--text) !important;
 }
 
-.tp-crud .table-hover tbody tr:hover {
-  background-color: var(--plane);
-  color: var(--text);
+.tp-crud .table-striped tbody tr:nth-of-type(even),
+.tp-crud .table-striped tbody tr:nth-child(even),
+.tp-crud .table-striped tbody > tr:nth-of-type(even) > td,
+.tp-crud .table-striped tbody > tr:nth-of-type(even) > th,
+.tp-crud .table-striped tbody > tr:nth-child(even) > td,
+.tp-crud .table-striped tbody > tr:nth-child(even) > th {
+  background-color: var(--side) !important;
+  color: var(--text) !important;
+}
+
+.tp-crud .table-hover tbody tr:hover,
+.tp-crud .table-hover tbody tr:hover > td,
+.tp-crud .table-hover tbody tr:hover > th {
+  background-color: var(--plane) !important;
+  color: var(--text) !important;
 }
 
 .tp-crud label,
@@ -940,14 +974,19 @@ main h3 span {
 }
 
 .tp-crud .list-buttons-column a,
+.tp-crud .list-buttons-column a .fa,
+.tp-crud .list-buttons-column a .glyphicon,
 .tp-crud .table td a {
-  color: var(--acc);
+  color: var(--acc) !important;
 }
 
-.tp-crud .list-buttons-column button {
+.tp-crud .list-buttons-column button,
+.tp-crud .list-buttons-column form.icon button,
+.tp-crud .list-buttons-column form.icon .fa,
+.tp-crud .list-buttons-column form.icon .glyphicon {
   background: transparent;
   border: 0;
-  color: var(--red);
+  color: var(--red) !important;
   cursor: pointer;
 }
 
@@ -961,20 +1000,30 @@ main h3 span {
 .tp-crud .form-control,
 .tp-crud input[type="text"],
 .tp-crud input[type="number"],
+.tp-crud input[type="search"],
+.tp-crud .search-query,
 .tp-crud select,
 .tp-crud textarea {
-  background-color: var(--side);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background-color: var(--side) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 6px !important;
   font-size: 13.5px;
 }
 
-.tp-crud .form-control:focus {
-  background-color: var(--side);
-  color: var(--text);
-  border-color: var(--acc);
-  box-shadow: none;
+.tp-crud .form-control::placeholder,
+.tp-crud input::placeholder {
+  color: var(--muted) !important;
+}
+
+.tp-crud .form-control:focus,
+.tp-crud input:focus,
+.tp-crud select:focus,
+.tp-crud textarea:focus {
+  background-color: var(--side) !important;
+  color: var(--text) !important;
+  border-color: var(--acc) !important;
+  box-shadow: none !important;
 }
 
 .tp-crud .btn-primary,
