@@ -88,10 +88,24 @@
   <script>
     (function () {
       var urlParams = new URLSearchParams(window.location.search);
-      var isAdmin = urlParams.get("admin") === "1";
+      var fromAdmin = urlParams.get("admin") === "1";
+      var isAdmin = fromAdmin;
       var userName = (window.TransitPulseStorage && window.TransitPulseStorage.getUserName()) || "";
       if (userName && userName.toLowerCase().indexOf("vishal") !== -1) {
         isAdmin = true;
+      }
+
+      if (fromAdmin) {
+        var backLink = document.querySelector(".back-link");
+        if (backLink) {
+          backLink.setAttribute("href", "/admin/");
+          backLink.textContent = "← Back to Admin";
+        }
+        var footerLink = document.querySelector(".subtle-feedback-link");
+        if (footerLink) {
+          footerLink.setAttribute("href", "/admin/");
+          footerLink.textContent = "Return to Admin →";
+        }
       }
 
       var adminActions = document.getElementById("admin-actions");

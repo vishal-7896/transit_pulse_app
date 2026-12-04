@@ -1,0 +1,121 @@
+{% extends 'admin/base.html' %}
+
+{% block head_css %}
+  {% if admin_view.endpoint != 'admin' %}
+    {{ super() }}
+  {% endif %}
+  <link rel="stylesheet" href="/static/admin/corridor-admin.css">
+{% endblock %}
+
+{% block page_body %}
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></symbol>
+      <symbol id="i-routes" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7v4a4 4 0 0 0 4 4h4a4 4 0 0 1 4 4"/></symbol>
+      <symbol id="i-stops" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></symbol>
+      <symbol id="i-routestops" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></symbol>
+      <symbol id="i-operators" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><path d="M3 19c0-3.3 2.7-5 6-5s6 1.7 6 5"/><circle cx="17" cy="10" r="2.2"/><path d="M16 14.2c2.6.2 5 1.5 5 4.8"/></symbol>
+      <symbol id="i-sightings" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+      <symbol id="i-feedback" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/></symbol>
+      <symbol id="i-scans" viewBox="0 0 24 24"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3"/><rect x="9" y="9" width="6" height="6"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-4 3.1-6 7-6s7 2 7 6"/></symbol>
+      <symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M14 14h3v3m3 0v3h-6"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="wrap">
+    <aside>
+      <div class="brand">
+        <div class="logo">
+          <svg viewBox="0 0 24 24"><path d="M2 12h5l2-5 4 10 2-5h7"/></svg>
+        </div>
+        <div>
+          <b>TransitPulse</b>
+          <small>Corridor Admin</small>
+        </div>
+      </div>
+
+      <a class="it {% if admin_view.endpoint == 'admin' %}on{% endif %}" href="{{ url_for('admin.index') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-overview"/></svg>
+        <span>Overview</span>
+      </a>
+
+      <div class="g">TRANSIT DATA</div>
+      <a class="it {% if admin_view.endpoint == 'route' %}on{% endif %}" href="{{ url_for('route.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-routes"/></svg>
+        <span>Routes</span>
+      </a>
+      <a class="it {% if admin_view.endpoint == 'stop' %}on{% endif %}" href="{{ url_for('stop.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-stops"/></svg>
+        <span>Stops</span>
+      </a>
+      <a class="it {% if admin_view.endpoint == 'routestop' %}on{% endif %}" href="{{ url_for('routestop.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-routestops"/></svg>
+        <span>Route Stops</span>
+      </a>
+      <a class="it {% if admin_view.endpoint == 'operator' %}on{% endif %}" href="{{ url_for('operator.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-operators"/></svg>
+        <span>Operators</span>
+      </a>
+
+      <div class="g">LIVE FEED</div>
+      <a class="it {% if admin_view.endpoint == 'sighting' %}on{% endif %}" href="{{ url_for('sighting.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-sightings"/></svg>
+        <span>Sightings</span>
+        {% if sidebar_counts and sidebar_counts.sightings %}
+          <span class="bd">{{ sidebar_counts.sightings }}</span>
+        {% endif %}
+      </a>
+      <a class="it {% if admin_view.endpoint == 'feedback' %}on{% endif %}" href="{{ url_for('feedback.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-feedback"/></svg>
+        <span>Feedback</span>
+        {% if sidebar_counts and sidebar_counts.feedback %}
+          <span class="bd">{{ sidebar_counts.feedback }}</span>
+        {% endif %}
+      </a>
+      <a class="it {% if admin_view.endpoint == 'posterscan' %}on{% endif %}" href="{{ url_for('posterscan.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-scans"/></svg>
+        <span>Poster Scans</span>
+      </a>
+
+      <div class="g">SYSTEM</div>
+      <a class="it {% if admin_view.endpoint == 'user' %}on{% endif %}" href="{{ url_for('user.index_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-users"/></svg>
+        <span>Users</span>
+      </a>
+      <a class="it" href="{{ url_for('admin.poster_view') }}">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-qr"/></svg>
+        <span>Poster QR</span>
+      </a>
+
+      <div class="who">
+        <span>Signed in as <b>{{ admin_username or 'admin' }}</b></span>
+        <a class="logout-link" href="{{ url_for('admin.logout_view') }}">Logout</a>
+      </div>
+    </aside>
+
+    <main>
+      {% if admin_view.endpoint == 'admin' %}
+        {% block body %}{% endblock %}
+      {% else %}
+        <div class="tp-crud">
+          {% block messages %}
+            {{ layout.messages() }}
+          {% endblock %}
+          {% set render_ctx = h.resolve_ctx() %}
+          <div class="tp-crud-head mb-3">
+            <h1>{{ admin_view.name }}</h1>
+            <a class="ab" href="{{ url_for('admin.index') }}">&larr; Overview</a>
+          </div>
+          {{ self.body() }}
+        </div>
+      {% endif %}
+    </main>
+  </div>
+{% endblock %}
+
+{% block tail_js %}
+  {% if admin_view.endpoint != 'admin' %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}

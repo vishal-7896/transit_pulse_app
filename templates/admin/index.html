@@ -1,0 +1,181 @@
+{% extends 'admin/master.html' %}
+
+{% block body %}
+  <div class="hd">
+    <h1>{{ route_name }}</h1>
+    <span class="chip">{{ stop_count }} Stops &middot; {{ total_km_label }}</span>
+    <span class="jt">
+      <b>{{ duration_label }}</b>
+      <small>end to end</small>
+    </span>
+
+    <div class="seg" role="tablist" aria-label="Timeframe selector">
+      <a href="{{ url_for('admin.index', range='today', route_id=selected_route.id if selected_route else None, stop_id=filtered_stop.id if filtered_stop else None) }}" class="{% if range_key == 'today' %}on{% endif %}">Today</a>
+      <a href="{{ url_for('admin.index', range='7d', route_id=selected_route.id if selected_route else None, stop_id=filtered_stop.id if filtered_stop else None) }}" class="{% if range_key == '7d' %}on{% endif %}">7 days</a>
+      <a href="{{ url_for('admin.index', range='30d', route_id=selected_route.id if selected_route else None, stop_id=filtered_stop.id if filtered_stop else None) }}" class="{% if range_key == '30d' %}on{% endif %}">30 days</a>
+    </div>
+
+    <a class="btn-primary-cta" href="{{ url_for('routestop.create_view') }}">+ New Route Stop</a>
+  </div>
+
+  <div class="panel">
+    <h2>
+      Corridor chain
+      <span>
+        {% if filtered_stop %}
+          Filtered by {{ filtered_stop.stop.name }} &middot;
+          <a href="{{ url_for('admin.index', range=range_key, route_id=selected_route.id if selected_route else None) }}" style="color:var(--acc);text-decoration:underline;">reset filter</a>
+        {% else %}
+          Bars show sightings {{ window_label }} &middot; highlight is the busiest stop &middot; click a stop to filter
+        {% endif %}
+      </span>
+    </h2>
+
+    {% if chain_stops %}
+      <div class="rib" style="grid-template-columns: repeat({{ chain_stops|length }}, 1fr);">
+        {% for s in chain_stops %}
+          {% set next_stop = None if (filtered_stop and filtered_stop.id == s.route_stop_id) else s.route_stop_id %}
+          <a class="rs {% if s.is_selected %}sel{% endif %} {% if s.is_waypoint %}wp{% endif %}"
+             href="{{ url_for('admin.index', range=range_key, route_id=selected_route.id if selected_route else None, stop_id=next_stop) }}">
+            <span class="bv {% if s.count == 0 %}z{% endif %}">{{ s.count }}</span>
+            <span class="bar" style="height:{{ s.bar_px }}px"></span>
+            <span class="rn">{{ s.name }}</span>
+            <i></i>
+            <span class="rk">{{ s.km_label }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div style="padding:18px 0;color:var(--muted);font-size:13px;">No corridor route stops configured yet. Click + New Route Stop to begin.</div>
+    {% endif %}
+  </div>
+
+  <div class="stats">
+    <div class="s">
+      <b>
+        {{ sightings_total }}
+        {% if delta_label %}
+          <span class="dl {% if delta_neg %}neg{% endif %}">{{ delta_label }}</span>
+        {% endif %}
+      </b>
+      sightings {{ window_label }}
+    </div>
+
+    <div class="s">
+      <b>{{ avg_eta_error }}</b>
+      avg ETA error
+    </div>
+
+    <div class="s">
+      <b>{{ poster_scans_7d }}</b>
+      poster scans, 7 days
+    </div>
+
+    <div class="qual">
+      <div class="ql">
+        <span><u style="background:var(--ok)"></u><b>{{ within_2m }}</b> within &plusmn;2 min</span>
+        <span><u style="background:var(--amber)"></u><b>{{ drift_2_5m }}</b> 2&ndash;5 min drift</span>
+        <span><u style="background:var(--red)"></u><b>{{ over_5m }}</b> &gt;5 min off</span>
+      </div>
+      <div class="qb">
+        {% if pred_total > 0 %}
+          <i style="width:{{ within_pct }}%;background:var(--ok)"></i>
+          <i style="width:{{ drift_pct }}%;background:var(--amber)"></i>
+          <i style="width:{{ late_pct }}%;background:var(--red)"></i>
+        {% else %}
+          <i style="width:100%;background:var(--line)"></i>
+        {% endif %}
+      </div>
+      <div class="qt">ETA accuracy &middot; {{ pred_total }} predictions checked ({{ pred_scope_label }})</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h3>Sightings by hour <span>{{ window_label }} (IST)</span></h3>
+      <div class="hours">
+        {% for hb in hourly_bars %}
+          <div class="hb">
+            <span class="hv">{{ hb.count }}</span>
+            <span class="bar {% if hb.is_rush %}pk{% endif %} {% if hb.is_partial %}part{% endif %}" style="height:{{ hb.bar_px }}px"></span>
+            {% if hb.tick_px is not none %}
+              <span class="yt" style="bottom:{{ hb.tick_px }}px"></span>
+            {% endif %}
+            <span class="hl">{{ hb.label }}</span>
+          </div>
+        {% endfor %}
+      </div>
+
+      <div class="hnote">
+        <span><u style="background:var(--acc)"></u>Rush hours</span>
+        <span><u style="background:var(--accd)"></u>Other hours</span>
+        <span><u style="background:var(--text);opacity:.55;height:2px;vertical-align:3px"></u>Prior {{ 'day' if range_key == 'today' else 'period avg' }}</span>
+      </div>
+
+      <div class="tl">
+        {% if recent_sightings %}
+          {% for ev in recent_sightings %}
+            <div class="ev {{ ev.dot_tone }}">
+              <div class="t">
+                {{ ev.time }}
+                {% if ev.date_label %}
+                  <span style="font-weight:400;color:var(--muted);font-size:12px;">({{ ev.date_label }})</span>
+                {% endif %}
+                <span class="meta">{{ ev.stop_name }} &middot; {{ ev.operator }}</span>
+                <span class="pill">{{ ev.direction }}</span>
+                <span class="pill {{ ev.crowd_tone }}">{{ ev.crowd_label }}</span>
+              </div>
+              <p>{{ ev.description }}</p>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="ev">
+            <div class="t">No sightings yet</div>
+            <p>Recent commuter &amp; operator bus reports will appear here automatically.</p>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <section>
+      <h3>Poster scans <span>last 7 days &middot; {{ poster_scans_7d }} total</span></h3>
+      <div class="hrs">
+        {% for d in poster_days %}
+          <div class="hr {% if d.is_today %}tod{% endif %}">
+            <span class="hd1">{{ d.label }}</span>
+            <span class="ht"><i style="width:{{ d.width_pct }}%"></i></span>
+            <b>{{ d.count }}</b>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="pn">All posters share one QR, so no stop split yet.</p>
+
+      <h3 style="margin-top:18px">
+        Needs attention
+        <span>{{ attention_items|length }} item{% if attention_items|length != 1 %}s{% endif %}</span>
+      </h3>
+
+      {% if attention_items %}
+        {% for item in attention_items %}
+          <div class="att">
+            <i class="{{ item.tone }}"></i>
+            <div>
+              <b>{{ item.title }}</b>
+              <p>{{ item.detail }}</p>
+            </div>
+            <a class="ab" href="{{ item.href }}">{{ item.cta }}</a>
+          </div>
+        {% endfor %}
+      {% else %}
+        <div class="att">
+          <i class="ok"></i>
+          <div>
+            <b>Corridor operating normally</b>
+            <p>All stops active with low prediction error and zero backlog.</p>
+          </div>
+          <a class="ab" href="{{ url_for('sighting.index_view') }}">Logs</a>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}
