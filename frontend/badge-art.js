@@ -17,23 +17,25 @@
     compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8"/>',
     repeat: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
     flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
+    shield_check: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
     award2: '<circle cx="12" cy="12" r="9"/><polyline points="8 12.5 11 15.5 16 9"/>'
   };
 
   var BY_ID = {
-    first_spotter:  ["eye", "single"],
-    regular_rider:  ["bus", "single"],
-    route_guardian: ["shield", "dbl"],
-    pulse_hero:     ["bolt", "disc"],
-    transit_legend: ["award", "disc"],
-    streak_3:       ["flame", "dbl"],
-    streak_7:       ["cal", "disc"],
-    early_bird:     ["sunrise", "sq"],
-    night_owl:      ["moon", "sq"],
-    crowd_reporter: ["users", "dbl"],
-    highway_scout:  ["compass", "dbl"],
-    round_tripper:  ["repeat", "sq"],
-    trip_finisher:  ["flag", "sq"]
+    first_spotter:    ["eye", "single"],
+    regular_rider:    ["bus", "single"],
+    route_guardian:   ["shield", "dbl"],
+    pulse_hero:       ["bolt", "disc"],
+    transit_legend:   ["award", "disc"],
+    streak_3:         ["flame", "dbl"],
+    streak_7:         ["cal", "disc"],
+    early_bird:       ["sunrise", "sq"],
+    night_owl:        ["moon", "sq"],
+    crowd_reporter:   ["users", "dbl"],
+    highway_scout:    ["compass", "dbl"],
+    round_tripper:    ["repeat", "sq"],
+    trip_finisher:    ["flag", "sq"],
+    verified_spotter: ["shield_check", "dbl"]
   };
 
   var PAPER = "#e6dfcc";

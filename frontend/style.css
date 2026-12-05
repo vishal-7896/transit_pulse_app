@@ -219,13 +219,26 @@ h3 { font-weight: 700; }
 .stops-list::before {
   content: ""; position: absolute; left: 11px; top: 30px; bottom: 30px; width: 3px; border-radius: 2px; background: var(--rule);
 }
+.stops-list.has-y-branch::before { display: none; }
 .stop-card { position: relative; border-bottom: 1px solid var(--rule); }
 .stop-card:last-child { border-bottom: 0; }
 .stop-select-button {
+  position: relative;
   display: grid; grid-template-columns: 26px 1fr 20px; gap: 14px; align-items: center;
   width: 100%; padding: 15px 52px 15px 0; text-align: left;
   transition: background var(--ease);
 }
+.stop-card.is-branch-card .stop-select-button { grid-template-columns: 48px 1fr 20px; }
+.stop-card.is-branch-spur .stop-indicator { justify-self: end; }
+.rail-track {
+  position: absolute; left: 11px; width: 3px; background: var(--rule); pointer-events: none; z-index: 0;
+}
+.rail-track.branch-col { left: 33px; }
+.rail-tail { top: 0; bottom: -18px; left: -29px; }
+.rail-tail-branch-main { left: -37px; }
+.rail-tail-spur { left: -15px; }
+.branch-bridge { position: relative; height: 22px; width: 100%; }
+.branch-bridge svg { display: block; width: 48px; height: 22px; overflow: visible; }
 .stop-indicator {
   position: relative; z-index: 1;
   width: 25px; height: 25px; border-radius: 50%;
@@ -240,7 +253,8 @@ h3 { font-weight: 700; }
 .stop-card > .star-button { position: absolute; top: 9px; right: 0; }
 .stop-card.is-selected .stop-indicator { background: var(--paper); border-color: var(--paper); }
 .stop-card.is-selected .stop-chevron { transform: rotate(90deg); color: var(--text); }
-.stop-details { margin: 0 0 18px 40px; padding: 18px 18px 16px; background: var(--paper); color: var(--ink); border-radius: 14px; }
+.stop-details { position: relative; margin: 0 0 18px 40px; padding: 18px 18px 16px; background: var(--paper); color: var(--ink); border-radius: 14px; }
+.stop-card.is-branch-card .stop-details { margin-left: 48px; }
 .stop-card > .star-button { z-index: 2; }
 .eta-panel { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 2px dashed rgba(26, 35, 48, .28); }
 .eta-label { font-size: 13.5px; font-weight: 600; color: var(--ink-soft); }
@@ -273,6 +287,16 @@ h3 { font-weight: 700; }
 #sighting-picker .direction-button { flex: 1 1 auto; min-width: max-content; padding: 12px 14px; color: var(--ink); border-color: rgba(26, 35, 48, .35); }
 #sighting-picker .direction-button:hover { border-color: var(--ink); }
 #sighting-picker .direction-button.is-active { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.gps-privacy-note {
+  display: flex; align-items: flex-start; gap: 9px; margin-top: 2px; padding: 10px 12px;
+  background: rgba(42, 69, 196, .09); border-left: 3px solid var(--stamp);
+  border-radius: 0 10px 10px 0; font-size: 13px; line-height: 1.4; color: var(--ink);
+}
+.gps-privacy-note svg {
+  flex: 0 0 auto; width: 17px; height: 17px; margin-top: 2px;
+  stroke: var(--stamp); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.gps-privacy-note strong { font-weight: 700; }
 .form-hero { padding-top: 4px; }
 .form-hero h1 { font-size: 50px; }
 .form-hero p { margin-top: 12px; color: var(--muted); font-size: 15.5px; max-width: 34ch; }

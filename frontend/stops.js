@@ -14,6 +14,55 @@
 
     var userId = TransitPulseStorage.getUserId();
 
+    async function captureOptionalGps() {
+      if (!navigator.geolocation) return null;
+      var outerTimeoutMs = 8000;
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          var perm = await navigator.permissions.query({ name: "geolocation" });
+          if (perm && perm.state === "denied") return null;
+          if (perm && perm.state === "prompt") outerTimeoutMs = 25000;
+        }
+      } catch (e) {}
+
+      return new Promise(function (resolve) {
+        var done = false;
+        var timer = window.setTimeout(function () {
+          if (!done) {
+            done = true;
+            resolve(null);
+          }
+        }, outerTimeoutMs);
+        try {
+          navigator.geolocation.getCurrentPosition(
+            function (pos) {
+              if (done) return;
+              done = true;
+              window.clearTimeout(timer);
+              if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
+                resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+              } else {
+                resolve(null);
+              }
+            },
+            function () {
+              if (done) return;
+              done = true;
+              window.clearTimeout(timer);
+              resolve(null);
+            },
+            { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 }
+          );
+        } catch (e) {
+          if (!done) {
+            done = true;
+            window.clearTimeout(timer);
+            resolve(null);
+          }
+        }
+      });
+    }
+
     var qrBanner = document.getElementById("commuter-qr-banner");
     var qrCloseBtn = document.getElementById("commuter-qr-close-btn");
     var qrDismissBtn = document.getElementById("commuter-qr-dismiss-btn");
@@ -327,23 +376,25 @@
       if (stop.is_waypoint) return "waypoint";
       var primary = getPrimaryStops();
       if (!primary || primary.length < 2 || !selectedDirection) return "intermediate";
-      var firstStop = primary[0];
+      var trunkPrimary = primary.filter(function (s) { return !s.branch_group; });
+      var firstStop = trunkPrimary.length > 0 ? trunkPrimary[0] : primary[0];
       var lastStop = primary[primary.length - 1];
       var stopId = String(stop.route_stop_id);
+      var isBranch = Boolean(stop.branch_group);
       var name = (stop.name || "").toLowerCase();
 
       if (selectedDirection === "return") {
-        if (stopId === String(lastStop.route_stop_id) || name.indexOf("delhi") !== -1 || name.indexOf("anand vihar") !== -1 || name.indexOf("kaushambi") !== -1) {
+        if (isBranch || stopId === String(lastStop.route_stop_id) || name.indexOf("delhi") !== -1 || name.indexOf("anand vihar") !== -1 || name.indexOf("kaushambi") !== -1) {
           if (stopId !== String(firstStop.route_stop_id)) return "start_terminus";
         }
         if (stopId === String(firstStop.route_stop_id) || name.indexOf("hapur") !== -1) {
-          if (stopId !== String(lastStop.route_stop_id)) return "final_terminus";
+          if (!isBranch && stopId !== String(lastStop.route_stop_id)) return "final_terminus";
         }
       } else if (selectedDirection === "forward") {
         if (stopId === String(firstStop.route_stop_id) || name.indexOf("hapur") !== -1) {
-          if (stopId !== String(lastStop.route_stop_id)) return "start_terminus";
+          if (!isBranch && stopId !== String(lastStop.route_stop_id)) return "start_terminus";
         }
-        if (stopId === String(lastStop.route_stop_id) || name.indexOf("delhi") !== -1 || name.indexOf("anand vihar") !== -1 || name.indexOf("kaushambi") !== -1) {
+        if (isBranch || stopId === String(lastStop.route_stop_id) || name.indexOf("delhi") !== -1 || name.indexOf("anand vihar") !== -1 || name.indexOf("kaushambi") !== -1) {
           if (stopId !== String(firstStop.route_stop_id)) return "final_terminus";
         }
       }
@@ -354,15 +405,18 @@
       if (!stop || stop.is_waypoint || !selectedDirection) return false;
       var primary = getPrimaryStops();
       if (!primary || primary.length === 0) return false;
-      var firstStop = primary[0];
+      var trunkPrimary = primary.filter(function (s) { return !s.branch_group; });
+      var firstStop = trunkPrimary.length > 0 ? trunkPrimary[0] : primary[0];
       var lastStop = primary[primary.length - 1];
       var stopId = String(stop.route_stop_id);
+      var isBranch = Boolean(stop.branch_group);
       var name = (stop.name || "").toLowerCase();
 
       if (selectedDirection === "forward") {
         if (stopId === String(firstStop.route_stop_id)) return true;
         if (name.indexOf("hapur") !== -1) return true;
       } else if (selectedDirection === "return") {
+        if (isBranch) return true;
         if (stopId === String(lastStop.route_stop_id)) return true;
         if (name.indexOf("delhi") !== -1 || name.indexOf("anand vihar") !== -1 || name.indexOf("kaushambi") !== -1) return true;
       }
@@ -378,9 +432,6 @@
 
     function buildLiveMetaText(eta) {
       var parts = [];
-      if (eta.service_type_label) {
-        parts.push(eta.service_type_label);
-      }
       var speed = Number(eta.live_speed_kmh);
       if (eta.traffic_status === "heavy" && isFinite(speed) && speed > 0) {
         parts.push("Slow traffic (" + Math.round(speed) + " km/h)");
@@ -400,6 +451,11 @@
 
       if (eta.traffic_status === "smooth" && isFinite(speed) && speed > 0) {
         parts.push(Math.round(speed) + " km/h");
+      }
+
+      var sub = eta["subsequent bus"];
+      if (sub && sub["spotted at"] && sub["eta minutes"] !== undefined) {
+        parts.push("Next from " + sub["spotted at"] + " in ~" + sub["eta minutes"] + " min");
       }
 
       return parts.join(" · ");
@@ -671,10 +727,218 @@
         : ("Show " + waypointCount + (waypointCount === 1 ? " checkpoint" : " checkpoints"));
     }
 
+    function createRailSpan(extraClass, styleText) {
+      var track = document.createElement("span");
+      track.className = "rail-track" + (extraClass ? " " + extraClass : "");
+      track.style.cssText = styleText;
+      track.setAttribute("aria-hidden", "true");
+      return track;
+    }
+
+    function createBranchBridge(kind) {
+      var wrap = document.createElement("div");
+      wrap.className = "branch-bridge";
+      wrap.setAttribute("aria-hidden", "true");
+      var ns = "http://www.w3.org/2000/svg";
+      var svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 48 22");
+      var trunkPath = document.createElementNS(ns, "path");
+      trunkPath.setAttribute("d", "M 12.5 0 L 12.5 22");
+      trunkPath.setAttribute("stroke", "#2a3643");
+      trunkPath.setAttribute("stroke-width", "3");
+      trunkPath.setAttribute("fill", "none");
+      var curvePath = document.createElementNS(ns, "path");
+      curvePath.setAttribute(
+        "d",
+        kind === "fork"
+          ? "M 12.5 0 C 12.5 13, 34.5 9, 34.5 22"
+          : "M 34.5 0 C 34.5 13, 12.5 9, 12.5 22"
+      );
+      curvePath.setAttribute("stroke", "#2a3643");
+      curvePath.setAttribute("stroke-width", "3");
+      curvePath.setAttribute("fill", "none");
+      svg.appendChild(trunkPath);
+      svg.appendChild(curvePath);
+      wrap.appendChild(svg);
+      return wrap;
+    }
+
+    function appendRailSegments(top, details, railConfig) {
+      if (!railConfig) return;
+      var topType = railConfig.top;
+      var bottomType = railConfig.bottom;
+
+      if (topType === "main") {
+        top.appendChild(createRailSpan("", "top:0;height:50%;"));
+      } else if (topType === "both") {
+        top.appendChild(createRailSpan("", "top:0;height:50%;"));
+        top.appendChild(createRailSpan("branch-col", "top:0;bottom:0;"));
+      } else if (topType === "branch-stop") {
+        top.appendChild(createRailSpan("branch-col", "top:0;height:50%;"));
+      } else if (topType === "branch-through") {
+        top.appendChild(createRailSpan("branch-col", "top:0;bottom:0;"));
+      }
+
+      if (bottomType === "main") {
+        top.appendChild(createRailSpan("", "top:50%;bottom:0;"));
+        details.appendChild(createRailSpan(railConfig.branchCard ? "rail-tail rail-tail-branch-main" : "rail-tail", ""));
+      } else if (bottomType === "branch-only") {
+        top.appendChild(createRailSpan("branch-col", "top:0;bottom:0;"));
+        details.appendChild(createRailSpan("rail-tail rail-tail-spur", ""));
+      } else if (bottomType === "branch-start") {
+        top.appendChild(createRailSpan("branch-col", "top:50%;bottom:0;"));
+        details.appendChild(createRailSpan("rail-tail rail-tail-spur", ""));
+      } else if (bottomType === "both") {
+        top.appendChild(createRailSpan("", "top:50%;bottom:0;"));
+        top.appendChild(createRailSpan("branch-col", "top:0;bottom:0;"));
+        details.appendChild(createRailSpan("rail-tail rail-tail-branch-main", ""));
+        details.appendChild(createRailSpan("rail-tail rail-tail-spur", ""));
+      }
+    }
+
+    function buildBranchLayout(visibleStops) {
+      var trunkStops = visibleStops.filter(function (s) { return !s.branch_group; });
+      var branchOrder = [];
+      var branchBuckets = {};
+      visibleStops.forEach(function (s) {
+        if (s.branch_group) {
+          if (!branchBuckets[s.branch_group]) {
+            branchBuckets[s.branch_group] = [];
+            branchOrder.push(s.branch_group);
+          }
+          branchBuckets[s.branch_group].push(s);
+        }
+      });
+
+      if (branchOrder.length < 2) {
+        stopsList.classList.remove("has-y-branch");
+        return visibleStops.map(function (s) { return { type: "stop", stop: s, rail: null }; });
+      }
+
+      stopsList.classList.add("has-y-branch");
+      var mainGroup = branchBuckets[branchOrder[0]];
+      var spurGroup = branchBuckets[branchOrder[1]];
+      var extraGroups = branchOrder.slice(2).map(function (g) { return branchBuckets[g]; });
+      var items = [];
+
+      if (selectedDirection === "return") {
+        var revSpur = spurGroup.slice().reverse();
+        revSpur.forEach(function (s, idx) {
+          items.push({
+            type: "stop",
+            stop: s,
+            rail: {
+              branchCard: true,
+              spur: true,
+              top: idx === 0 ? false : "branch-stop",
+              bottom: "branch-start"
+            }
+          });
+        });
+
+        var revMain = mainGroup.slice().reverse();
+        revMain.forEach(function (s, idx) {
+          var isLastMain = idx === revMain.length - 1;
+          items.push({
+            type: "stop",
+            stop: s,
+            rail: {
+              branchCard: true,
+              spur: false,
+              top: idx === 0 ? "branch-through" : "both",
+              bottom: isLastMain ? "both" : "both"
+            }
+          });
+        });
+
+        extraGroups.forEach(function (grp) {
+          grp.slice().reverse().forEach(function (s) {
+            items.push({
+              type: "stop",
+              stop: s,
+              rail: { branchCard: true, spur: true, top: "branch-through", bottom: "both" }
+            });
+          });
+        });
+
+        items.push({ type: "bridge", kind: "merge" });
+
+        var revTrunk = trunkStops.slice().reverse();
+        revTrunk.forEach(function (s, idx) {
+          items.push({
+            type: "stop",
+            stop: s,
+            rail: {
+              branchCard: false,
+              spur: false,
+              top: "main",
+              bottom: idx === revTrunk.length - 1 ? false : "main"
+            }
+          });
+        });
+        return items;
+      }
+
+      trunkStops.forEach(function (s, idx) {
+        items.push({
+          type: "stop",
+          stop: s,
+          rail: {
+            branchCard: false,
+            spur: false,
+            top: idx === 0 ? false : "main",
+            bottom: "main"
+          }
+        });
+      });
+
+      items.push({ type: "bridge", kind: "fork" });
+
+      mainGroup.forEach(function (s, idx) {
+        items.push({
+          type: "stop",
+          stop: s,
+          rail: {
+            branchCard: true,
+            spur: false,
+            top: "both",
+            bottom: idx === mainGroup.length - 1 ? "branch-only" : "both"
+          }
+        });
+      });
+
+      spurGroup.forEach(function (s, idx) {
+        items.push({
+          type: "stop",
+          stop: s,
+          rail: {
+            branchCard: true,
+            spur: true,
+            top: "branch-stop",
+            bottom: idx === spurGroup.length - 1 ? false : "branch-start"
+          }
+        });
+      });
+
+      extraGroups.forEach(function (grp) {
+        grp.forEach(function (s) {
+          items.push({
+            type: "stop",
+            stop: s,
+            rail: { branchCard: true, spur: true, top: "branch-stop", bottom: false }
+          });
+        });
+      });
+
+      return items;
+    }
+
     function renderStops() {
+      var prevSelectedId = selectedStop ? String(selectedStop.route_stop_id) : null;
       stopsList.innerHTML = "";
 
       if (stops.length === 0) {
+        stopsList.classList.remove("has-y-branch");
         emptyCard.classList.remove("is-hidden");
         stopsSubtitle.textContent = "No stops available";
         renderCheckpointToggle(0);
@@ -695,8 +959,13 @@
       renderCheckpointToggle(waypointCount);
 
       var visibleStops = showWaypoints ? stops : primaryStops;
-      visibleStops.forEach(function (stop) {
-        stopsList.appendChild(createStopCard(stop));
+      var layoutItems = buildBranchLayout(visibleStops);
+      layoutItems.forEach(function (item) {
+        if (item.type === "bridge") {
+          stopsList.appendChild(createBranchBridge(item.kind));
+        } else {
+          stopsList.appendChild(createStopCard(item.stop, item.rail));
+        }
       });
 
       checkCooldown();
@@ -710,13 +979,21 @@
           var etaBtn = target.querySelector(".wide-button-primary");
           if (etaBtn) etaBtn.click();
         }
+      } else if (prevSelectedId) {
+        var reopen = stopsList.querySelector('[data-route-stop-id="' + prevSelectedId + '"]');
+        if (reopen) {
+          reopen.querySelector(".stop-select-button").click();
+        }
       }
     }
 
-    function createStopCard(stop) {
+    function createStopCard(stop, railConfig) {
       var isWp = Boolean(stop.is_waypoint);
       var card = document.createElement("article");
-      card.className = "stop-card" + (isWp ? " is-waypoint-card" : "");
+      card.className = "stop-card"
+        + (isWp ? " is-waypoint-card" : "")
+        + (railConfig && railConfig.branchCard ? " is-branch-card" : "")
+        + (railConfig && railConfig.spur ? " is-branch-spur" : "");
       card.dataset.routeStopId = String(stop.route_stop_id);
 
       var top = document.createElement("button");
@@ -758,6 +1035,8 @@
 
       var details = document.createElement("div");
       details.className = "stop-details is-hidden";
+
+      appendRailSegments(top, details, railConfig);
 
       var etaPanel = document.createElement("div");
       etaPanel.className = "eta-panel";
@@ -936,6 +1215,7 @@
     }
 
     function setDirection(direction) {
+      var changed = selectedDirection !== direction;
       stopCountdown();
       selectedDirection = direction;
       try {
@@ -945,6 +1225,10 @@
       returnButton.classList.toggle("is-active", direction === "return");
       forwardButton.setAttribute("aria-pressed", String(direction === "forward"));
       returnButton.setAttribute("aria-pressed", String(direction === "return"));
+
+      if (changed && stops.length > 0 && stops.some(function (s) { return Boolean(s.branch_group); })) {
+        renderStops();
+      }
 
       var picker = document.getElementById("sighting-picker");
       if (picker) {
@@ -1352,15 +1636,22 @@
           return;
         }
 
-        setButtonLoading(submitBtn, "Sending...");
+        setButtonLoading(submitBtn, "Checking location...");
 
         try {
-          var sightingResult = await TransitPulseAPI.reportSighting({
+          var gpsCoords = await captureOptionalGps();
+          setButtonLoading(submitBtn, "Sending...");
+          var sightingPayload = {
             route_stop_id: stop.route_stop_id,
             direction: selectedDirection,
             operator_id: selectedOperatorId,
             crowd_level: selectedCrowdLevel
-          });
+          };
+          if (gpsCoords) {
+            sightingPayload.latitude = gpsCoords.latitude;
+            sightingPayload.longitude = gpsCoords.longitude;
+          }
+          var sightingResult = await TransitPulseAPI.reportSighting(sightingPayload);
 
           picker.remove();
           stopCountdown();
@@ -1388,10 +1679,27 @@
           }
 
           resetButton(submitBtn, defaultSubmitText);
+
+          if (error && error.data && error.data.code === "GPS_TOO_FAR") {
+            etaMeta.className = "eta-meta eta-meta-error";
+            etaMeta.textContent = "Please choose the stop you are currently at.";
+            showWrongStopPopup(
+              error.data.stop_name || getDisplayValue(stop && stop.name, "Selected stop"),
+              error.data.gps_distance_km
+            );
+            return;
+          }
+
           etaMeta.className = "eta-meta eta-meta-error";
           etaMeta.textContent = getSightingError(error);
         }
       });
+
+      var gpsNote = document.createElement("div");
+      gpsNote.className = "gps-privacy-note";
+      gpsNote.innerHTML =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>' +
+        '<span><strong>Quick location check:</strong> Confirms you\'re at this stop once — never tracked or saved.</span>';
 
       picker.appendChild(dirLabel);
       picker.appendChild(dirRow);
@@ -1399,6 +1707,7 @@
       picker.appendChild(opRow);
       picker.appendChild(crowdLabel);
       picker.appendChild(crowdRow);
+      picker.appendChild(gpsNote);
       picker.appendChild(submitBtn);
 
       button.parentNode.insertBefore(picker, button.nextSibling);
@@ -1436,8 +1745,9 @@
       ctx.closePath();
     }
 
-    function bakeStampVariant(variant) {
-      var ink = [42, 69, 196];
+    function bakeStampVariant(variant, labelText, inkRgb) {
+      var txt = labelText || "SIGHTING LOGGED";
+      var ink = inkRgb || [42, 69, 196];
       var src = document.createElement("canvas");
       src.width = stampW;
       src.height = stampH;
@@ -1456,7 +1766,6 @@
       c.font = '800 ' + (40 * stampScale) + 'px "Barlow Condensed", "Arial Narrow", sans-serif';
       c.textAlign = "center";
       c.textBaseline = "alphabetic";
-      var txt = "SIGHTING LOGGED";
       var w = c.measureText(txt).width;
       var sx = w > 0 ? Math.max(0.7, Math.min(1.15, (206 * stampScale) / w)) : 1;
       c.save();
@@ -1519,7 +1828,9 @@
       res.width = stampW;
       res.height = stampH;
       res.getContext("2d").putImageData(out, 0, 0);
-      stampCache[variant] = res;
+      if (!labelText && !inkRgb) {
+        stampCache[variant] = res;
+      }
       return res;
     }
 
@@ -1548,6 +1859,87 @@
     }
 
     window.setTimeout(prepareStampCache, 250);
+
+    function showWrongStopPopup(stopName, distanceKm) {
+      var old = document.getElementById("thanks-toast");
+      if (old) old.remove();
+      window.clearTimeout(thanksTimer);
+
+      var el = document.createElement("div");
+      el.id = "thanks-toast";
+      el.className = "thanks-toast";
+      el.setAttribute("role", "dialog");
+      el.setAttribute("aria-modal", "true");
+      el.setAttribute("aria-labelledby", "thanks-ticket-title");
+
+      var distLabel = (distanceKm !== undefined && distanceKm !== null && isFinite(Number(distanceKm)))
+        ? Number(distanceKm).toFixed(1) + " km away"
+        : "Too far away";
+
+      el.innerHTML =
+        '<i class="thanks-beat" aria-hidden="true"></i>' +
+        '<div class="thanks-ticket">' +
+          '<div class="thanks-ticket-top">' +
+            '<div class="thanks-brand">' +
+              '<img class="thanks-brand-icon" src="icons/icon.svg" width="30" height="30" alt="">' +
+              '<span>TransitPulse</span>' +
+            '</div>' +
+            '<h2 id="thanks-ticket-title">Oops! Too far from stop</h2>' +
+            '<p class="thanks-ticket-copy">It looks like you aren\'t near this stop. Pick the stop you\'re actually at and try again.</p>' +
+            '<dl>' +
+              '<div class="thanks-kv"><dt>Selected</dt><dd class="js-oops-stop"></dd></div>' +
+              '<div class="thanks-kv"><dt>Your distance</dt><dd class="js-oops-dist"></dd></div>' +
+            '</dl>' +
+            '<canvas class="thanks-conductor-stamp" aria-hidden="true"></canvas>' +
+          '</div>' +
+          '<div class="thanks-tear" aria-hidden="true"></div>' +
+          '<div class="thanks-ticket-foot">' +
+            '<button class="thanks-done-btn" type="button">Change stop</button>' +
+          '</div>' +
+        '</div>';
+
+      el.querySelector(".js-oops-stop").textContent = stopName;
+      el.querySelector(".js-oops-dist").textContent = distLabel;
+
+      var doneBtn = el.querySelector(".thanks-done-btn");
+      var stampCanvas = el.querySelector(".thanks-conductor-stamp");
+      stampCanvas.width = stampW;
+      stampCanvas.height = stampH;
+
+      el.style.setProperty("--rot", (-(4 + Math.random() * 4)).toFixed(1) + "deg");
+      el.style.setProperty("--dx", ((Math.random() - 0.5) * 10).toFixed(1) + "px");
+      el.style.setProperty("--dy", ((Math.random() - 0.5) * 6).toFixed(1) + "px");
+
+      document.body.appendChild(el);
+
+      function hide() {
+        document.removeEventListener("keydown", onKeyDown);
+        el.classList.add("is-closing");
+        window.setTimeout(function () {
+          el.remove();
+          if (stopsList) stopsList.scrollIntoView({ behavior: "smooth", block: "start" });
+        }, 180);
+      }
+
+      function onKeyDown(e) {
+        if (e.key === "Escape") hide();
+      }
+
+      doneBtn.addEventListener("click", hide);
+      el.addEventListener("click", function (e) {
+        if (e.target === el) hide();
+      });
+      document.addEventListener("keydown", onKeyDown);
+
+      prepareStampCache().then(function () {
+        var oopsBitmap = bakeStampVariant(0, "WRONG STOP", [163, 54, 31]);
+        stampCanvas.getContext("2d").drawImage(oopsBitmap, 0, 0);
+        if (!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+          void el.offsetWidth;
+          el.classList.add("is-playing");
+        }
+      });
+    }
 
     function showThankYou(newBadges, reportedStop, isOriginSighting) {
       var old = document.getElementById("thanks-toast");
