@@ -1,8 +1,8 @@
 from typing import Optional, List
 from datetime import datetime
 
-from sqlalchemy import create_engine, String, Integer, Float, Boolean, ForeignKey, CheckConstraint, func, inspect, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy import create_engine, String, Integer, Float, Boolean, ForeignKey, CheckConstraint, func, inspect, select, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, Session
 
 class Base(DeclarativeBase):
     pass
@@ -54,6 +54,7 @@ class RouteStop(Base):
     avg_travel_seconds: Mapped[int] = mapped_column(Integer, default=0)
     distance_km: Mapped[float] = mapped_column(Float, default=0.0)
     is_waypoint: Mapped[bool] = mapped_column(Boolean, default=False)
+    branch_group: Mapped[Optional[str]] = mapped_column(String, default=None)
 
     route: Mapped["Route"] = relationship(back_populates="route_stops")
     stop: Mapped["Stop"] = relationship(back_populates="route_stops")
@@ -125,6 +126,8 @@ class Sighting(Base):
     crowd_level: Mapped[Optional[str]] = mapped_column(String)
     service_type: Mapped[Optional[str]] = mapped_column(String, default=None)
     is_trip_confirmation: Mapped[bool] = mapped_column(Boolean, default=False)
+    gps_verified: Mapped[Optional[bool]] = mapped_column(Boolean, default=None)
+    gps_distance_km: Mapped[Optional[float]] = mapped_column(Float, default=None)
 
     __table_args__ = (
         CheckConstraint("direction IN ('forward', 'return')", name="check_direction"),
@@ -172,6 +175,8 @@ def ensure_schema_columns(target_engine):
             if "is_waypoint" not in rs_cols:
                 col_type = "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"
                 conn.execute(text(f"ALTER TABLE route_stop ADD COLUMN is_waypoint {col_type}"))
+            if "branch_group" not in rs_cols:
+                conn.execute(text("ALTER TABLE route_stop ADD COLUMN branch_group VARCHAR"))
         if inspector.has_table("sighting"):
             s_cols = {c["name"] for c in inspector.get_columns("sighting")}
             if "operator_id" not in s_cols:
@@ -183,9 +188,81 @@ def ensure_schema_columns(target_engine):
             if "is_trip_confirmation" not in s_cols:
                 col_type = "BOOLEAN DEFAULT 0" if is_sqlite else "BOOLEAN DEFAULT FALSE"
                 conn.execute(text(f"ALTER TABLE sighting ADD COLUMN is_trip_confirmation {col_type}"))
+            if "gps_verified" not in s_cols:
+                conn.execute(text("ALTER TABLE sighting ADD COLUMN gps_verified BOOLEAN"))
+            if "gps_distance_km" not in s_cols:
+                col_type = "REAL" if is_sqlite else "DOUBLE PRECISION"
+                conn.execute(text(f"ALTER TABLE sighting ADD COLUMN gps_distance_km {col_type}"))
         if inspector.has_table("user"):
             u_cols = {c["name"] for c in inspector.get_columns("user")}
             if "firebase_uid" not in u_cols:
                 conn.execute(text("ALTER TABLE user ADD COLUMN firebase_uid VARCHAR"))
 
+
+def ensure_y_branch_setup(target_engine):
+    try:
+        with Session(target_engine) as session:
+            vaishali_rows = session.execute(
+                select(RouteStop, Stop)
+                .join(Stop, RouteStop.stop_id == Stop.id)
+                .where(func.lower(Stop.name).like("%vaishali%"))
+            ).all()
+
+            route_ids = {rs.route_id for rs, _ in vaishali_rows}
+            for route_id in route_ids:
+                route_rows = session.execute(
+                    select(RouteStop, Stop)
+                    .join(Stop, RouteStop.stop_id == Stop.id)
+                    .where(RouteStop.route_id == route_id)
+                    .order_by(RouteStop.stop_order)
+                ).all()
+
+                has_kaushambi = False
+                has_anand_vihar = False
+                max_order = 0
+
+                for rs, st in route_rows:
+                    max_order = max(max_order, rs.stop_order)
+                    low = (st.name or "").strip().lower()
+                    if "kaushambi" in low:
+                        has_kaushambi = True
+                        if not rs.branch_group:
+                            rs.branch_group = "delhi_kaushambi"
+                    elif "anand vihar" in low:
+                        has_anand_vihar = True
+                        if not rs.branch_group:
+                            rs.branch_group = "delhi_anand_vihar"
+                        if (rs.avg_travel_seconds or 0) < 900:
+                            rs.avg_travel_seconds = 1320
+                        if (rs.distance_km or 0) <= 0:
+                            rs.distance_km = 6.4
+
+                if has_kaushambi and not has_anand_vihar:
+                    anv_stop = session.scalars(
+                        select(Stop).where(func.lower(Stop.name).like("%anand vihar%"))
+                    ).first()
+                    if not anv_stop:
+                        anv_stop = Stop(
+                            name="Anand Vihar ISBT",
+                            landmark="Anand Vihar Bus Terminal"
+                        )
+                        session.add(anv_stop)
+                        session.flush()
+
+                    session.add(RouteStop(
+                        route_id=route_id,
+                        stop_id=anv_stop.id,
+                        stop_order=max_order + 1,
+                        avg_travel_seconds=1320,
+                        distance_km=6.4,
+                        is_waypoint=False,
+                        branch_group="delhi_anand_vihar"
+                    ))
+
+            session.commit()
+    except Exception as e:
+        print(f"Y-branch setup notice: {e}")
+
+
 ensure_schema_columns(engine)
+ensure_y_branch_setup(engine)

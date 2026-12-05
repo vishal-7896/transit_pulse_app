@@ -15,7 +15,15 @@ from dotenv import load_dotenv
 from db import get_session
 from alchemy_models import Route, RouteStop, Sighting, User, Operator, UserFavorite, Stop, PredictionLog, Feedback, PosterScan
 import badges
-from eta import calculate_eta, compute_hop_distances, span_sum, estimate_live_corridor_speed
+from eta import (
+    calculate_eta,
+    compute_hop_distances,
+    graph_span_sum,
+    path_route_stops,
+    relation_along_direction,
+    estimate_live_corridor_speed,
+    haversine_km
+)
 from auth_middleware import require_auth
 from admin_views import init_admin
 
@@ -128,7 +136,7 @@ def format_delhi_terminus(name):
     if not name:
         return name
     low = name.strip().lower()
-    if low in ("delhi", "kaushambi", "anand vihar", "anand vihar isbt", "anand vihar / kaushambi", "delhi (anand vihar / kaushambi)"):
+    if low in ("delhi", "anand vihar / kaushambi", "delhi (anand vihar / kaushambi)"):
         return "Delhi (Anand Vihar / Kaushambi)"
     return name
 
@@ -137,7 +145,7 @@ def format_delhi_landmark(name, landmark):
     if not name:
         return landmark
     low = name.strip().lower()
-    if low in ("delhi", "kaushambi", "anand vihar", "anand vihar isbt", "anand vihar / kaushambi", "delhi (anand vihar / kaushambi)"):
+    if low in ("delhi", "anand vihar / kaushambi", "delhi (anand vihar / kaushambi)"):
         return "Anand Vihar ISBT · Kaushambi Metro"
     return landmark
 
@@ -171,7 +179,8 @@ def get_stops(route_id):
             "landmark": format_delhi_landmark(rs.stop.name, rs.stop.landmark),
             "avg_travel_seconds": rs.avg_travel_seconds,
             "distance_km": hop_distances.get(rs.stop_order, 0.0),
-            "is_waypoint": bool(getattr(rs, "is_waypoint", False))
+            "is_waypoint": bool(getattr(rs, "is_waypoint", False)),
+            "branch_group": getattr(rs, "branch_group", None)
         } for rs in route_stops])
 
 
@@ -222,7 +231,7 @@ def get_operators():
         } for op in operators])
 
 
-def check_speed_anti_cheat(session, user_id, current_rs, hop_distances, now_utc):
+def check_speed_anti_cheat(session, user_id, current_rs, route_stops, hop_distances, now_utc):
     thirty_min_ago = now_utc - timedelta(minutes=30)
     row = session.execute(
         select(Sighting, RouteStop)
@@ -239,10 +248,12 @@ def check_speed_anti_cheat(session, user_id, current_rs, hop_distances, now_utc)
         return True, None
 
     last_sighting, last_rs = row
-    if last_rs.stop_order == current_rs.stop_order:
+    if last_rs.id == current_rs.id:
         return True, None
 
-    dist_km = span_sum(hop_distances, last_rs.stop_order, current_rs.stop_order)
+    dist_km = graph_span_sum(route_stops, hop_distances, last_rs, current_rs)
+    if dist_km is None:
+        return True, None
     dt_sec = (now_utc - last_sighting.seen_at).total_seconds()
     if dist_km > 0.5 and dt_sec > 0:
         implied_kmh = dist_km / (dt_sec / 3600.0)
@@ -254,27 +265,28 @@ def check_speed_anti_cheat(session, user_id, current_rs, hop_distances, now_utc)
 
 def update_adaptive_travel_time(session, current_rs, sighting, route_stops, hop_distances, now_utc, alpha=0.2):
     try:
-        ordered = sorted(route_stops, key=lambda rs: rs.stop_order)
-        curr_idx = next((i for i, rs in enumerate(ordered) if rs.id == current_rs.id), None)
-        if curr_idx is None:
+        if getattr(sighting, "gps_verified", None) is False:
             return
 
-        if sighting.direction == 'return':
-            candidate_stops = ordered[curr_idx + 1: curr_idx + 4]
-        else:
-            start_i = max(0, curr_idx - 3)
-            candidate_stops = list(reversed(ordered[start_i: curr_idx]))
+        candidate_pairs = []
+        for rs in route_stops:
+            if relation_along_direction(route_stops, rs, current_rs, sighting.direction) == "approaching":
+                hops = path_route_stops(route_stops, rs, current_rs)
+                if hops and 1 <= len(hops) <= 3:
+                    candidate_pairs.append((len(hops), rs))
 
-        if not candidate_stops:
+        if not candidate_pairs:
             return
 
-        candidate_ids = [rs.id for rs in candidate_stops]
+        candidate_pairs.sort(key=lambda item: item[0])
+        candidate_ids = [rs.id for _, rs in candidate_pairs]
         stmt = (
             select(Sighting, RouteStop)
             .join(RouteStop, Sighting.route_stop_id == RouteStop.id)
             .where(
                 RouteStop.id.in_(candidate_ids),
                 Sighting.direction == sighting.direction,
+                Sighting.gps_verified.is_not(False),
                 Sighting.seen_at > now_utc - timedelta(minutes=45)
             )
             .order_by(Sighting.seen_at.desc())
@@ -300,15 +312,15 @@ def update_adaptive_travel_time(session, current_rs, sighting, route_stops, hop_
         if not (60 <= delta_seconds <= 2700):
             return
 
-        span_km = span_sum(hop_distances, prev_rs.stop_order, current_rs.stop_order)
+        span_km = graph_span_sum(route_stops, hop_distances, prev_rs, current_rs)
+        if span_km is None:
+            return
         if span_km >= 0.5:
             seg_speed = span_km / (delta_seconds / 3600.0)
             if not (8.0 <= seg_speed <= 95.0):
                 return
 
-        min_o = min(prev_rs.stop_order, current_rs.stop_order)
-        max_o = max(prev_rs.stop_order, current_rs.stop_order)
-        hop_rows = [rs for rs in ordered if min_o < rs.stop_order <= max_o]
+        hop_rows = path_route_stops(route_stops, prev_rs, current_rs)
         if not hop_rows:
             return
 
@@ -349,20 +361,21 @@ def build_active_trip(session, user_id, current_rs, direction, operator_id, serv
 
         downstream = []
         for fav_rs, fav_stop in fav_rows:
-            if direction == 'return' and fav_rs.stop_order < current_rs.stop_order:
-                downstream.append((fav_rs, fav_stop))
-            elif direction != 'return' and fav_rs.stop_order > current_rs.stop_order:
-                downstream.append((fav_rs, fav_stop))
+            if relation_along_direction(route_stops, current_rs, fav_rs, direction) == "approaching":
+                hops = path_route_stops(route_stops, current_rs, fav_rs)
+                if hops is not None:
+                    downstream.append((len(hops), fav_rs, fav_stop))
 
         if not downstream:
             return None
 
-        downstream.sort(key=lambda pair: abs(pair[0].stop_order - current_rs.stop_order))
-        target_rs, target_stop = downstream[0]
+        downstream.sort(key=lambda item: item[0])
+        _, target_rs, target_stop = downstream[0]
 
         travel_times = {rs.stop_order: (rs.avg_travel_seconds or 0) for rs in route_stops}
-        base_sec = span_sum(travel_times, current_rs.stop_order, target_rs.stop_order)
-        dist_km = round(span_sum(hop_distances, current_rs.stop_order, target_rs.stop_order), 1)
+        base_sec = graph_span_sum(route_stops, travel_times, current_rs, target_rs) or 0
+        raw_dist = graph_span_sum(route_stops, hop_distances, current_rs, target_rs) or 0.0
+        dist_km = round(raw_dist, 1)
 
         recent_sightings = session.execute(
             select(
@@ -372,23 +385,27 @@ def build_active_trip(session, user_id, current_rs, direction, operator_id, serv
                 Sighting.user_id,
                 RouteStop.id,
                 Sighting.operator_id,
-                RouteStop.is_waypoint
+                RouteStop.is_waypoint,
+                Sighting.service_type,
+                Sighting.gps_verified
             )
             .join(RouteStop, Sighting.route_stop_id == RouteStop.id)
             .join(Stop, RouteStop.stop_id == Stop.id)
             .where(
                 RouteStop.route_id == current_rs.route_id,
                 Sighting.direction == direction,
+                Sighting.gps_verified.is_not(False),
                 Sighting.seen_at > now_utc - timedelta(minutes=45)
             )
             .order_by(Sighting.seen_at.desc())
         ).all()
 
-        live_speed = estimate_live_corridor_speed(recent_sightings, hop_distances, travel_times, direction, now_utc)
+        live_speed = estimate_live_corridor_speed(
+            recent_sightings, hop_distances, travel_times, direction, now_utc, route_stops=route_stops
+        )
         pace_factor = live_speed["pace_factor"] if live_speed else 1.0
-        service_factor = 0.92 if service_type == "long_haul" else 1.0
 
-        est_sec = max(120, int(round(base_sec * pace_factor * service_factor))) if base_sec > 0 else 600
+        est_sec = max(120, int(round(base_sec * pace_factor))) if base_sec > 0 else 600
         if est_sec <= 240:
             prompt_after_sec = max(60, int(est_sec * 0.70))
         else:
@@ -460,6 +477,20 @@ def post_sighting():
         service_type = None
 
     is_trip_confirmation = bool(data.get('is_trip_confirmation', False))
+    user_lat = None
+    user_lon = None
+    raw_lat = data.get('latitude')
+    raw_lon = data.get('longitude')
+    if raw_lat is not None and raw_lon is not None:
+        try:
+            parsed_lat = float(raw_lat)
+            parsed_lon = float(raw_lon)
+            if -90.0 <= parsed_lat <= 90.0 and -180.0 <= parsed_lon <= 180.0 and not (parsed_lat == 0.0 and parsed_lon == 0.0):
+                user_lat = parsed_lat
+                user_lon = parsed_lon
+        except (ValueError, TypeError):
+            return jsonify({"error": "Invalid latitude or longitude coordinates."}), 400
+
     user_id = g.current_user['id']
 
     if not user_id:
@@ -532,12 +563,30 @@ def post_sighting():
         ).all()
         hop_distances = compute_hop_distances(route_stops)
 
-        speed_ok, implied_kmh = check_speed_anti_cheat(session, user_id, current_rs, hop_distances, now_utc)
+        speed_ok, implied_kmh = check_speed_anti_cheat(session, user_id, current_rs, route_stops, hop_distances, now_utc)
         if not speed_ok:
             return jsonify({
                 "error": "Sighting rejected: physically impossible travel speed detected.",
                 "implied_speed_kmh": implied_kmh
             }), 400
+
+        stop_obj = session.get(Stop, current_rs.stop_id)
+        gps_verified = None
+        gps_distance_km = None
+        max_dist_km = 4.0 if is_trip_confirmation else 2.5
+        if stop_obj and stop_obj.latitude is not None and stop_obj.longitude is not None:
+            if user_lat is not None and user_lon is not None:
+                gps_distance_km = round(haversine_km(user_lat, user_lon, stop_obj.latitude, stop_obj.longitude), 2)
+                if gps_distance_km > max_dist_km:
+                    return jsonify({
+                        "error": f"Location mismatch: you appear to be {gps_distance_km:.1f} km from {format_delhi_terminus(stop_obj.name)}. Make sure you selected the stop you are currently at.",
+                        "code": "GPS_TOO_FAR",
+                        "stop_name": format_delhi_terminus(stop_obj.name),
+                        "gps_distance_km": round(gps_distance_km, 1)
+                    }), 400
+                gps_verified = True
+            else:
+                gps_verified = False
 
         try:
             _, badges_before = badges.evaluate(session, user_id)
@@ -553,28 +602,31 @@ def post_sighting():
             crowd_level=crowd_level,
             operator_id=operator_id,
             service_type=service_type,
-            is_trip_confirmation=is_trip_confirmation
+            is_trip_confirmation=is_trip_confirmation,
+            gps_verified=gps_verified,
+            gps_distance_km=gps_distance_km
         )
         session.add(sighting)
 
         update_adaptive_travel_time(session, current_rs, sighting, route_stops, hop_distances, now_utc)
 
-        try:
-            window_start = now_utc - timedelta(minutes=60)
-            pending_logs = session.scalars(
-                select(PredictionLog).where(
-                    PredictionLog.route_stop_id == route_stop_id,
-                    PredictionLog.direction == direction,
-                    PredictionLog.actual_arrival_at.is_(None),
-                    PredictionLog.predicted_at >= window_start
-                )
-            ).all()
-            for pl in pending_logs:
-                pl.actual_arrival_at = sighting.seen_at or now_utc
-                actual_diff = (pl.actual_arrival_at - pl.predicted_at).total_seconds() / 60.0
-                pl.error_minutes = round(abs(pl.predicted_eta_minutes - actual_diff), 2)
-        except Exception as e:
-            print(f"Prediction log matching notice: {e}")
+        if gps_verified is not False:
+            try:
+                window_start = now_utc - timedelta(minutes=60)
+                pending_logs = session.scalars(
+                    select(PredictionLog).where(
+                        PredictionLog.route_stop_id == route_stop_id,
+                        PredictionLog.direction == direction,
+                        PredictionLog.actual_arrival_at.is_(None),
+                        PredictionLog.predicted_at >= window_start
+                    )
+                ).all()
+                for pl in pending_logs:
+                    pl.actual_arrival_at = sighting.seen_at or now_utc
+                    actual_diff = (pl.actual_arrival_at - pl.predicted_at).total_seconds() / 60.0
+                    pl.error_minutes = round(abs(pl.predicted_eta_minutes - actual_diff), 2)
+            except Exception as e:
+                print(f"Prediction log matching notice: {e}")
 
         try:
             session.commit()

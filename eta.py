@@ -2,7 +2,7 @@ import datetime
 import math
 from sqlalchemy import select
 from db import get_session
-from alchemy_models import RouteStop, Stop, Sighting, Route
+from alchemy_models import RouteStop, Stop, Sighting
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -15,37 +15,125 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+def get_branch_hub(route_stops):
+    trunk = sorted(
+        [rs for rs in route_stops if not getattr(rs, "branch_group", None)],
+        key=lambda rs: rs.stop_order
+    )
+    if trunk:
+        return trunk[-1]
+    ordered = sorted(route_stops, key=lambda rs: rs.stop_order)
+    return ordered[-1] if ordered else None
+
+
+def get_branch_terminals(route_stops, primary_only=True):
+    stops_pool = [
+        rs for rs in route_stops
+        if not primary_only or not getattr(rs, "is_waypoint", False)
+    ] or list(route_stops)
+    branches = {}
+    for rs in stops_pool:
+        bg = getattr(rs, "branch_group", None)
+        if bg:
+            prev = branches.get(bg)
+            if prev is None or rs.stop_order > prev.stop_order:
+                branches[bg] = rs
+    if branches:
+        return sorted(branches.values(), key=lambda rs: rs.stop_order)
+    ordered = sorted(stops_pool, key=lambda rs: rs.stop_order)
+    return [ordered[-1]] if ordered else []
+
+
 def compute_hop_distances(route_stops):
     ordered = sorted(route_stops, key=lambda rs: rs.stop_order)
+    hub_rs = get_branch_hub(ordered)
     distances = {}
+    last_trunk = None
+    last_in_branch = {}
+
     for idx, rs in enumerate(ordered):
-        if idx == 0:
+        bg = getattr(rs, "branch_group", None)
+        if idx == 0 and not bg:
             distances[rs.stop_order] = 0.0
+            last_trunk = rs
             continue
+
         explicit_km = getattr(rs, "distance_km", None)
         if explicit_km is not None and explicit_km > 0:
             distances[rs.stop_order] = round(float(explicit_km), 2)
-            continue
-        prev_rs = ordered[idx - 1]
-        prev_stop = prev_rs.stop
-        curr_stop = rs.stop
-        if (
-            prev_stop and curr_stop
-            and prev_stop.latitude is not None and prev_stop.longitude is not None
-            and curr_stop.latitude is not None and curr_stop.longitude is not None
-        ):
-            road_km = haversine_km(
-                prev_stop.latitude, prev_stop.longitude,
-                curr_stop.latitude, curr_stop.longitude
-            ) * 1.18
-            distances[rs.stop_order] = round(max(0.2, road_km), 2)
-            continue
-        avg_sec = rs.avg_travel_seconds or 0
-        if avg_sec > 0:
-            distances[rs.stop_order] = round((avg_sec / 3600.0) * 38.0, 2)
         else:
-            distances[rs.stop_order] = 0.0
+            prev_rs = last_in_branch.get(bg, hub_rs) if bg else last_trunk
+            prev_stop = prev_rs.stop if prev_rs else None
+            curr_stop = rs.stop
+            if (
+                prev_stop and curr_stop
+                and prev_stop.latitude is not None and prev_stop.longitude is not None
+                and curr_stop.latitude is not None and curr_stop.longitude is not None
+            ):
+                road_km = haversine_km(
+                    prev_stop.latitude, prev_stop.longitude,
+                    curr_stop.latitude, curr_stop.longitude
+                ) * 1.18
+                distances[rs.stop_order] = round(max(0.2, road_km), 2)
+            else:
+                avg_sec = rs.avg_travel_seconds or 0
+                distances[rs.stop_order] = round((avg_sec / 3600.0) * 38.0, 2) if avg_sec > 0 else 0.0
+
+        if bg:
+            last_in_branch[bg] = rs
+        else:
+            last_trunk = rs
+
     return distances
+
+
+def path_route_stops(route_stops, rs_a, rs_b):
+    if rs_a is None or rs_b is None:
+        return None
+    if rs_a.id == rs_b.id:
+        return []
+
+    bg_a = getattr(rs_a, "branch_group", None)
+    bg_b = getattr(rs_b, "branch_group", None)
+
+    if bg_a == bg_b:
+        min_o = min(rs_a.stop_order, rs_b.stop_order)
+        max_o = max(rs_a.stop_order, rs_b.stop_order)
+        return [
+            rs for rs in sorted(route_stops, key=lambda r: r.stop_order)
+            if getattr(rs, "branch_group", None) == bg_a and min_o < rs.stop_order <= max_o
+        ]
+
+    if bg_a and bg_b:
+        return None
+
+    hub_rs = get_branch_hub(route_stops)
+    if hub_rs is None:
+        return None
+
+    trunk_rs = rs_a if not bg_a else rs_b
+    branch_rs = rs_b if not bg_a else rs_a
+    branch_name = getattr(branch_rs, "branch_group", None)
+
+    min_t = min(trunk_rs.stop_order, hub_rs.stop_order)
+    max_t = max(trunk_rs.stop_order, hub_rs.stop_order)
+
+    trunk_hops = [
+        rs for rs in sorted(route_stops, key=lambda r: r.stop_order)
+        if not getattr(rs, "branch_group", None) and min_t < rs.stop_order <= max_t
+    ]
+    branch_hops = [
+        rs for rs in sorted(route_stops, key=lambda r: r.stop_order)
+        if getattr(rs, "branch_group", None) == branch_name and rs.stop_order <= branch_rs.stop_order
+    ]
+    return trunk_hops + branch_hops
+
+
+def graph_span_sum(route_stops, mapping, rs_a, rs_b):
+    hops = path_route_stops(route_stops, rs_a, rs_b)
+    if hops is None:
+        return None
+    return sum(mapping.get(rs.stop_order, 0) for rs in hops)
 
 
 def span_sum(mapping, order_a, order_b):
@@ -54,41 +142,101 @@ def span_sum(mapping, order_a, order_b):
     return sum(val for order, val in mapping.items() if min_o < order <= max_o)
 
 
-SERVICE_TYPE_LABELS = {
-    "shuttle": "Kaushambi Shuttle",
-    "long_haul": "Anand Vihar Long-Haul"
-}
+def relation_along_direction(route_stops, sighting_rs, user_rs, direction):
+    if sighting_rs is None or user_rs is None:
+        return "unreachable"
+    if sighting_rs.id == user_rs.id:
+        return "same"
+
+    s_bg = getattr(sighting_rs, "branch_group", None)
+    u_bg = getattr(user_rs, "branch_group", None)
+
+    if s_bg and u_bg and s_bg != u_bg:
+        return "sibling_other"
+
+    if s_bg == u_bg:
+        if direction == 'return':
+            return "approaching" if sighting_rs.stop_order > user_rs.stop_order else "beyond"
+        return "approaching" if sighting_rs.stop_order < user_rs.stop_order else "beyond"
+
+    hub_rs = get_branch_hub(route_stops)
+    hub_order = hub_rs.stop_order if hub_rs else user_rs.stop_order
+
+    if not s_bg and u_bg:
+        if direction == 'forward' and sighting_rs.stop_order <= hub_order:
+            return "approaching"
+        return "beyond"
+
+    if s_bg and not u_bg:
+        if direction == 'return' and user_rs.stop_order <= hub_order:
+            return "approaching"
+        return "beyond"
+
+    return "beyond"
 
 
-def estimate_live_corridor_speed(sightings, hop_distances, travel_times, direction, curr_time):
+def route_corridor_totals(route_stops, hop_distances):
+    trunk = [rs for rs in route_stops if not getattr(rs, "branch_group", None)]
+    branches = {}
+    for rs in route_stops:
+        bg = getattr(rs, "branch_group", None)
+        if bg:
+            branches.setdefault(bg, []).append(rs)
+
+    total_km = sum(hop_distances.get(rs.stop_order, 0.0) for rs in trunk)
+    total_sec = sum((rs.avg_travel_seconds or 0) for rs in trunk)
+    if branches:
+        branch_km = max(sum(hop_distances.get(rs.stop_order, 0.0) for rs in grp) for grp in branches.values())
+        branch_sec = max(sum((rs.avg_travel_seconds or 0) for rs in grp) for grp in branches.values())
+        total_km += branch_km
+        total_sec += branch_sec
+    return round(total_km, 2), int(total_sec)
+
+
+def estimate_live_corridor_speed(sightings, hop_distances, travel_times, direction, curr_time, route_stops=None):
+    rs_by_id = {rs.id: rs for rs in route_stops} if route_stops else {}
     fresh = []
     for row in sightings:
         s_order, s_name, s_seen_at, s_user_id, s_rs_id, s_op_id, s_is_wp = row[:7]
+        s_gps_verified = row[8] if len(row) > 8 else None
+        if s_gps_verified is False:
+            continue
         dt = datetime.datetime.fromisoformat(s_seen_at) if isinstance(s_seen_at, str) else s_seen_at
         age_sec = (curr_time - dt).total_seconds()
         if 0 <= age_sec <= 2700:
-            fresh.append((s_order, dt, s_user_id, s_op_id))
+            fresh.append((s_order, dt, s_user_id, s_op_id, s_rs_id))
 
     if len(fresh) < 2:
         return None
 
     best_sample = None
-    for i, (down_order, down_dt, down_uid, down_op) in enumerate(fresh):
+    for i, (down_order, down_dt, down_uid, down_op, down_rs_id) in enumerate(fresh):
         if (curr_time - down_dt).total_seconds() > 2100:
             continue
+        down_rs = rs_by_id.get(down_rs_id)
         for j in range(i + 1, len(fresh)):
-            up_order, up_dt, up_uid, up_op = fresh[j]
-            is_valid_dir = (up_order > down_order) if direction == 'return' else (up_order < down_order)
-            if not is_valid_dir:
-                continue
+            up_order, up_dt, up_uid, up_op, up_rs_id = fresh[j]
+            up_rs = rs_by_id.get(up_rs_id)
+
+            if down_rs and up_rs and route_stops:
+                if relation_along_direction(route_stops, up_rs, down_rs, direction) != "approaching":
+                    continue
+                seg_km = graph_span_sum(route_stops, hop_distances, up_rs, down_rs)
+                seg_base_sec = graph_span_sum(route_stops, travel_times, up_rs, down_rs)
+                if seg_km is None or seg_base_sec is None:
+                    continue
+            else:
+                is_valid_dir = (up_order > down_order) if direction == 'return' else (up_order < down_order)
+                if not is_valid_dir:
+                    continue
+                seg_km = span_sum(hop_distances, up_order, down_order)
+                seg_base_sec = span_sum(travel_times, up_order, down_order)
+
             dt_sec = (down_dt - up_dt).total_seconds()
             if dt_sec < 60 or dt_sec > 2700:
                 continue
             if down_op and up_op and down_op != up_op:
                 continue
-
-            seg_km = span_sum(hop_distances, up_order, down_order)
-            seg_base_sec = span_sum(travel_times, up_order, down_order)
             if seg_km < 0.5 or seg_base_sec <= 0:
                 continue
 
@@ -143,7 +291,7 @@ def get_corridor_slots():
     return sorted(list(set(slots)))
 
 
-def format_clock_12h(total_minutes):
+def format_clock12h(total_minutes):
     total_minutes = total_minutes % (24 * 60)
     h = total_minutes // 60
     m = total_minutes % 60
@@ -185,10 +333,10 @@ def get_departure_slots_info(now_ist):
     prev_slot = prev_slots[-1] if prev_slots else None
 
     return {
-        "current_slot_time": format_clock_12h(current_slot),
+        "current_slot_time": format_clock12h(current_slot),
         "current_slot_minutes": max(0, current_slot - total_mins),
-        "upcoming_slots": [format_clock_12h(s) for s in next_slots],
-        "previous_slot_time": format_clock_12h(prev_slot) if prev_slot is not None else None,
+        "upcoming_slots": [format_clock12h(s) for s in next_slots],
+        "previous_slot_time": format_clock12h(prev_slot) if prev_slot is not None else None,
         "is_closed": False
     }
 
@@ -198,8 +346,8 @@ def match_departure_to_slot(seen_dt_ist):
     slots = get_corridor_slots()
     closest = min(slots, key=lambda s: abs(s - seen_mins))
     diff = seen_mins - closest
-    slot_str = format_clock_12h(closest)
-    seen_str = format_clock_12h(seen_mins)
+    slot_str = format_clock12h(closest)
+    seen_str = format_clock12h(seen_mins)
 
     if diff == 0:
         offset_text = "on time"
@@ -279,9 +427,12 @@ def calculate_eta(route_stop_id, direction='forward'):
         if not route_stops:
             return {"status": "error", "message": "no route stops found"}, 404
 
+        rs_by_id = {rs.id: rs for rs in route_stops}
         primary_stops = [rs for rs in route_stops if not getattr(rs, "is_waypoint", False)] or route_stops
-        first_order = primary_stops[0].stop_order
-        last_order = primary_stops[-1].stop_order
+        trunk_primary = [rs for rs in primary_stops if not getattr(rs, "branch_group", None)] or primary_stops
+        first_rs = trunk_primary[0]
+        branch_terminals = get_branch_terminals(route_stops, primary_only=True)
+        terminal_ids = {rs.id for rs in branch_terminals}
 
         stop_name = this_stop.stop.name if this_stop.stop else ""
         stop_name_lower = stop_name.lower()
@@ -291,11 +442,11 @@ def calculate_eta(route_stop_id, direction='forward'):
             is_origin = False
             is_terminus = False
         elif direction == 'return':
-            is_origin = (user_stop_order == last_order) or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
-            is_terminus = (user_stop_order == first_order) or ('hapur' in stop_name_lower)
+            is_origin = (this_stop.id in terminal_ids) or bool(getattr(this_stop, "branch_group", None)) or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
+            is_terminus = (this_stop.id == first_rs.id) or ('hapur' in stop_name_lower)
         else:
-            is_origin = (user_stop_order == first_order) or ('hapur' in stop_name_lower)
-            is_terminus = (user_stop_order == last_order) or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
+            is_origin = (this_stop.id == first_rs.id) or ('hapur' in stop_name_lower)
+            is_terminus = (this_stop.id in terminal_ids) or bool(getattr(this_stop, "branch_group", None)) or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
 
         now_ist = datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30)
         sched = get_headway_schedule(is_origin=is_origin, now_ist=now_ist)
@@ -306,9 +457,6 @@ def calculate_eta(route_stop_id, direction='forward'):
         travel_times = {rs.stop_order: (rs.avg_travel_seconds or 0) for rs in route_stops}
         hop_distances = compute_hop_distances(route_stops)
 
-        def is_beyond(order):
-            return order < user_stop_order if direction == 'return' else order > user_stop_order
-
         stmt = (
             select(
                 RouteStop.stop_order,
@@ -318,7 +466,8 @@ def calculate_eta(route_stop_id, direction='forward'):
                 RouteStop.id,
                 Sighting.operator_id,
                 RouteStop.is_waypoint,
-                Sighting.service_type
+                Sighting.service_type,
+                Sighting.gps_verified
             )
             .join(RouteStop, Sighting.route_stop_id == RouteStop.id)
             .join(Stop, RouteStop.stop_id == Stop.id)
@@ -331,7 +480,9 @@ def calculate_eta(route_stop_id, direction='forward'):
         sightings = session.execute(stmt).all()
 
         curr_time = datetime.datetime.utcnow()
-        live_speed = estimate_live_corridor_speed(sightings, hop_distances, travel_times, direction, curr_time)
+        live_speed = estimate_live_corridor_speed(
+            sightings, hop_distances, travel_times, direction, curr_time, route_stops=route_stops
+        )
         pace_factor = live_speed["pace_factor"] if live_speed else 1.0
 
         approaching_buses = []
@@ -341,20 +492,26 @@ def calculate_eta(route_stop_id, direction='forward'):
         freshest_seen_at = None
         seen_users = set()
 
-        for sighting_stop_order, s_stop_name, seen_at, user_id, s_rs_id, s_op_id, s_is_wp, s_service_type in sightings:
+        for sighting_stop_order, s_stop_name, seen_at, user_id, s_rs_id, s_op_id, s_is_wp, s_service_type, s_gps_verified in sightings:
+            sighting_rs = rs_by_id.get(s_rs_id)
             if isinstance(seen_at, str):
                 seen_at_formatted = datetime.datetime.fromisoformat(seen_at)
             else:
                 seen_at_formatted = seen_at
 
             age = curr_time - seen_at_formatted
-            if age > datetime.timedelta(minutes=45):
+            max_age_sec = 900 if s_gps_verified is False else 2700
+            if age.total_seconds() < 0 or age.total_seconds() > max_age_sec:
                 continue
 
             if user_id and user_id in seen_users:
                 continue
             if user_id:
                 seen_users.add(user_id)
+
+            rel = relation_along_direction(route_stops, sighting_rs, this_stop, direction)
+            if rel in ("unreachable", "sibling_other"):
+                continue
 
             if freshest_seen_at is None:
                 freshest_seen_at = seen_at_formatted
@@ -363,20 +520,22 @@ def calculate_eta(route_stop_id, direction='forward'):
             elapsed = age.total_seconds()
 
             if is_origin:
-                if s_rs_id == route_stop_id or sighting_stop_order == user_stop_order:
-                    origin_sightings.append((elapsed, s_stop_name, seen_at_formatted))
-                else:
-                    passed_sightings.append(elapsed)
+                if s_rs_id == route_stop_id:
+                    origin_sightings.append((elapsed, s_stop_name, seen_at_formatted, s_gps_verified))
+                elif rel == "beyond":
+                    passed_sightings.append((elapsed, seen_at_formatted))
                 continue
 
-            if is_beyond(sighting_stop_order):
-                extra_travel = round(span_sum(travel_times, user_stop_order, sighting_stop_order) * pace_factor)
-                passed_stop_elapsed = elapsed + extra_travel
-                if passed_stop_elapsed <= 900:
-                    passed_sightings.append((passed_stop_elapsed, seen_at_formatted))
+            if rel == "beyond":
+                extra_span = graph_span_sum(route_stops, travel_times, this_stop, sighting_rs)
+                if extra_span is not None:
+                    extra_travel = round(extra_span * pace_factor)
+                    passed_stop_elapsed = elapsed + extra_travel
+                    if passed_stop_elapsed <= 900:
+                        passed_sightings.append((passed_stop_elapsed, seen_at_formatted))
                 continue
 
-            if sighting_stop_order == user_stop_order:
+            if rel == "same":
                 if elapsed <= 180:
                     approaching_buses.append({
                         "eta_seconds": 0,
@@ -384,8 +543,7 @@ def calculate_eta(route_stop_id, direction='forward'):
                         "arriving_now": True,
                         "spotted_at": s_stop_name,
                         "spotted_is_waypoint": bool(s_is_wp),
-                        "service_type": s_service_type,
-                        "service_type_label": SERVICE_TYPE_LABELS.get(s_service_type),
+                        "gps_verified": s_gps_verified,
                         "distance_km": 0.1,
                         "seen_ago_seconds": int(elapsed),
                         "seen_ago_minutes": max(0, round(elapsed / 60))
@@ -394,11 +552,13 @@ def calculate_eta(route_stop_id, direction='forward'):
                     passed_sightings.append((elapsed, seen_at_formatted))
                 continue
 
-            base_remaining_seconds = span_sum(travel_times, sighting_stop_order, user_stop_order)
-            service_factor = 0.92 if s_service_type == "long_haul" else 1.0
-            adjusted_remaining = round(base_remaining_seconds * pace_factor * service_factor)
+            base_remaining_seconds = graph_span_sum(route_stops, travel_times, sighting_rs, this_stop)
+            total_span_km = graph_span_sum(route_stops, hop_distances, sighting_rs, this_stop)
+            if base_remaining_seconds is None or total_span_km is None:
+                continue
+
+            adjusted_remaining = round(base_remaining_seconds * pace_factor)
             eta_seconds = adjusted_remaining - elapsed
-            total_span_km = span_sum(hop_distances, sighting_stop_order, user_stop_order)
 
             if eta_seconds > 0:
                 if total_span_km > 0 and adjusted_remaining > 0:
@@ -412,8 +572,7 @@ def calculate_eta(route_stop_id, direction='forward'):
                     "eta_minutes": max(1, round(eta_seconds / 60)),
                     "spotted_at": s_stop_name,
                     "spotted_is_waypoint": bool(s_is_wp),
-                    "service_type": s_service_type,
-                    "service_type_label": SERVICE_TYPE_LABELS.get(s_service_type),
+                    "gps_verified": s_gps_verified,
                     "distance_km": dist_away_km,
                     "seen_ago_seconds": int(elapsed),
                     "seen_ago_minutes": max(0, round(elapsed / 60))
@@ -425,8 +584,7 @@ def calculate_eta(route_stop_id, direction='forward'):
                     "arriving_now": True,
                     "spotted_at": s_stop_name,
                     "spotted_is_waypoint": bool(s_is_wp),
-                    "service_type": s_service_type,
-                    "service_type_label": SERVICE_TYPE_LABELS.get(s_service_type),
+                    "gps_verified": s_gps_verified,
                     "distance_km": 0.1,
                     "seen_ago_seconds": int(elapsed),
                     "seen_ago_minutes": max(0, round(elapsed / 60))
@@ -436,17 +594,15 @@ def calculate_eta(route_stop_id, direction='forward'):
                 if passed_stop_elapsed <= 900:
                     passed_sightings.append((passed_stop_elapsed, seen_at_formatted))
 
-        seen_ago_seconds = int((curr_time - freshest_seen_at).total_seconds()) if freshest_seen_at else 0
-        seen_ago_minutes = max(0, round(seen_ago_seconds / 60))
-
         upcoming_str = ("Upcoming: " + " · ".join(slots_info["upcoming_slots"])) if (slots_info and slots_info.get("upcoming_slots")) else ""
-        origin_name_label = "Hapur" if direction == 'forward' else "Delhi (Anand Vihar / Kaushambi)"
+        origin_name_label = "Hapur" if direction == 'forward' else "Delhi"
         latest_evening_dep_time = None
         latest_evening_dep_offset = None
-        origin_target_order = first_order if direction == 'forward' else last_order
         for row in sightings:
-            s_order, s_name, s_seen_at = row[0], row[1], row[2]
-            if s_order == origin_target_order:
+            s_order, s_name, s_seen_at, _, s_rs_id = row[0], row[1], row[2], row[3], row[4]
+            row_rs = rs_by_id.get(s_rs_id)
+            row_is_origin = (s_rs_id == first_rs.id) if direction == 'forward' else (s_rs_id in terminal_ids or bool(getattr(row_rs, "branch_group", None)))
+            if row_is_origin:
                 dt = datetime.datetime.fromisoformat(s_seen_at) if isinstance(s_seen_at, str) else s_seen_at
                 ist = dt + datetime.timedelta(hours=5, minutes=30)
                 if ist.date() == now_ist.date() and ist.hour >= 17:
@@ -464,7 +620,9 @@ def calculate_eta(route_stop_id, direction='forward'):
 
         if is_origin:
             if origin_sightings:
-                latest_origin_elapsed, origin_name, origin_seen_dt = origin_sightings[0]
+                verified_origin = [o for o in origin_sightings if o[3] is not False]
+                chosen_origin = verified_origin[0] if verified_origin else origin_sightings[0]
+                latest_origin_elapsed, origin_name, origin_seen_dt, _ = chosen_origin
                 origin_seen_ist = origin_seen_dt + datetime.timedelta(hours=5, minutes=30)
                 dep_match = match_departure_to_slot(origin_seen_ist)
                 remaining = headway_sec - latest_origin_elapsed
@@ -545,7 +703,13 @@ def calculate_eta(route_stop_id, direction='forward'):
             }
 
         if approaching_buses:
-            approaching_buses.sort(key=lambda b: (0 if b.get("arriving_now") else 1, b["eta_seconds"]))
+            approaching_buses.sort(
+                key=lambda b: (
+                    1 if b.get("gps_verified") is False else 0,
+                    0 if b.get("arriving_now") else 1,
+                    b["eta_seconds"]
+                )
+            )
             earliest = approaching_buses[0]
             is_arriving = bool(earliest.get("arriving_now") or earliest["eta_seconds"] <= 0)
 
@@ -567,8 +731,7 @@ def calculate_eta(route_stop_id, direction='forward'):
                 "is_arriving": is_arriving,
                 "spotted at": earliest["spotted_at"],
                 "spotted_is_waypoint": earliest["spotted_is_waypoint"],
-                "service_type": earliest["service_type"],
-                "service_type_label": earliest["service_type_label"],
+                "gps_unverified": earliest.get("gps_verified") is False,
                 "distance_km": dist_val,
                 "live_speed_kmh": live_speed["live_speed_kmh"] if live_speed else None,
                 "traffic_status": live_speed["traffic_status"] if live_speed else None,
@@ -586,15 +749,13 @@ def calculate_eta(route_stop_id, direction='forward'):
                 response["subsequent bus"] = {
                     "eta minutes": subsequent["eta_minutes"],
                     "spotted at": subsequent["spotted_at"],
-                    "service_type": subsequent["service_type"],
-                    "service_type_label": subsequent["service_type_label"],
                     "distance_km": subsequent["distance_km"]
                 }
 
             return response
 
         if passed_sightings:
-            min_elapsed, passed_seen_dt = min(passed_sightings, key=lambda x: x[0])
+            min_elapsed, _ = min(passed_sightings, key=lambda x: x[0])
             passed_mins = max(0, round(min_elapsed / 60))
 
             if sched["is_night"]:
@@ -640,16 +801,24 @@ def calculate_eta(route_stop_id, direction='forward'):
                     "message": msg
                 }
 
-        origin_order = last_order if direction == 'return' else first_order
-        origin_name_label = "Delhi" if direction == 'return' else "Hapur"
-        cum_travel_sec = span_sum(travel_times, origin_order, user_stop_order)
-        cum_travel_min = max(0, round(cum_travel_sec / 60.0))
+        if direction == 'return':
+            origin_candidates = [
+                c for c in [
+                    graph_span_sum(route_stops, travel_times, term_rs, this_stop)
+                    for term_rs in branch_terminals
+                ]
+                if c is not None
+            ]
+            cum_travel_sec = min(origin_candidates) if origin_candidates else 0
+        else:
+            cum_travel_sec = graph_span_sum(route_stops, travel_times, first_rs, this_stop) or 0
 
+        cum_travel_min = max(0, round(cum_travel_sec / 60.0))
         slots = get_corridor_slots()
         total_mins = now_ist.hour * 60 + now_ist.minute
 
         if total_mins < 5 * 60:
-            first_arr_str = format_clock_12h(slots[0] + cum_travel_min)
+            first_arr_str = format_clock12h(slots[0] + cum_travel_min)
             return {
                 "status": "closed",
                 "clock_time": "NO BUS",
@@ -667,8 +836,8 @@ def calculate_eta(route_stop_id, direction='forward'):
         if upcoming_arrivals:
             orig_s, next_arr = upcoming_arrivals[0]
             rem_mins = max(0, next_arr - total_mins)
-            clock_str = format_clock_12h(next_arr)
-            orig_str = format_clock_12h(orig_s)
+            clock_str = format_clock12h(next_arr)
+            orig_str = format_clock12h(orig_s)
 
             if rem_mins == 0:
                 msg = f"Scheduled slot ({orig_str} from {origin_name_label}) · Due now"
@@ -682,7 +851,7 @@ def calculate_eta(route_stop_id, direction='forward'):
 
             upcoming_text = ""
             if len(upcoming_arrivals) > 1:
-                next_few = [format_clock_12h(arr) for _, arr in upcoming_arrivals[1:3]]
+                next_few = [format_clock12h(arr) for _, arr in upcoming_arrivals[1:3]]
                 if next_few:
                     upcoming_text = "Upcoming: " + " · ".join(next_few)
 

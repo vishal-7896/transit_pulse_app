@@ -23,7 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from dotenv import load_dotenv
 
 from db import get_session
-from eta import compute_hop_distances
+from eta import compute_hop_distances, route_corridor_totals
 from alchemy_models import (
     engine, Route, Stop, RouteStop, Operator,
     User, Sighting, Feedback, PosterScan, PredictionLog
@@ -144,8 +144,7 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
             hop_distances = compute_hop_distances(route_stops)
 
         rs_ids = [rs.id for rs in route_stops]
-        total_km = round(sum(hop_distances.values()), 2)
-        total_seconds = sum(rs.avg_travel_seconds or 0 for rs in route_stops)
+        total_km, total_seconds = route_corridor_totals(route_stops, hop_distances)
 
         sighting_stmt = (
             select(Sighting)
@@ -188,7 +187,7 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
                 "bar_px": bar_px,
                 "is_selected": is_selected,
                 "is_waypoint": bool(getattr(rs, "is_waypoint", False)),
-                "is_terminus": idx == 0 or idx == len(route_stops) - 1,
+                "is_terminus": idx == 0 or bool(getattr(rs, "branch_group", None)) or idx == len(route_stops) - 1,
             })
 
         scoped_curr = [
@@ -291,16 +290,17 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
                 crowd_tone = "f"
                 dot_tone = "m"
 
-            service_label = (
-                "Anand Vihar EV" if s.service_type == "long_haul"
-                else "Kaushambi Shuttle" if s.service_type == "shuttle"
-                else None
-            )
             boarded_note = "Confirmed trip boarding." if s.is_trip_confirmation else "Commuter stop sighting."
-            dest_note = "Heading back toward Hapur." if s.direction == "return" else "Heading toward Delhi / Kaushambi."
+            dest_note = "Heading back toward Hapur." if s.direction == "return" else "Heading toward Delhi."
+            if s.gps_verified is False:
+                gps_note = "GPS unverified (reduced weight)."
+            elif s.gps_verified is True:
+                gps_note = "GPS verified."
+            else:
+                gps_note = None
             desc_parts = [dest_note, boarded_note]
-            if service_label:
-                desc_parts.insert(0, f"{service_label}.")
+            if gps_note:
+                desc_parts.append(gps_note)
 
             recent_sightings.append({
                 "time": seen_ist.strftime("%H:%M"),
@@ -676,35 +676,27 @@ class RouteAdmin(SecureModelView):
 
 
 class SightingAdmin(SecureModelView):
-    column_list = ["id", "route_stop", "user", "operator", "direction", "service_type", "crowd_level", "is_trip_confirmation", "seen_at"]
-    column_filters = ["direction", "service_type", "crowd_level", "is_trip_confirmation", "seen_at"]
+    column_list = ["id", "route_stop", "user", "operator", "direction", "crowd_level", "gps_verified", "gps_distance_km", "is_trip_confirmation", "seen_at"]
+    column_filters = ["direction", "crowd_level", "gps_verified", "is_trip_confirmation", "seen_at"]
     column_default_sort = ("seen_at", True)
-    column_formatters = {
-        "service_type": lambda v, c, m, p: (
-            "Kaushambi Shuttle" if m.service_type == "shuttle"
-            else "Anand Vihar Long-Haul" if m.service_type == "long_haul"
-            else "—"
-        )
-    }
     form_choices = {
         "direction": [("forward", "Forward"), ("return", "Return")],
-        "service_type": [("shuttle", "Kaushambi Shuttle"), ("long_haul", "Anand Vihar Long-Haul")],
         "crowd_level": [("empty", "Empty seats"), ("moderate", "Standing only"), ("packed", "Fully packed")]
     }
     can_create = False
 
 
 class RouteStopAdmin(SecureModelView):
-    column_list = ["id", "route", "stop", "stop_order", "avg_travel_seconds", "distance_km", "is_waypoint"]
-    form_columns = ["route", "stop", "stop_order", "avg_travel_seconds", "distance_km", "is_waypoint"]
+    column_list = ["id", "route", "stop", "stop_order", "branch_group", "avg_travel_seconds", "distance_km", "is_waypoint"]
+    form_columns = ["route", "stop", "stop_order", "branch_group", "avg_travel_seconds", "distance_km", "is_waypoint"]
     form_overrides = {"distance_km": FloatField}
     form_args = {"distance_km": {"label": "Distance (km)", "default": 0.0}}
-    column_filters = ["route", "is_waypoint"]
+    column_filters = ["route", "branch_group", "is_waypoint"]
     column_default_sort = ("stop_order", False)
 
 
 class StopAdmin(SecureModelView):
-    column_list = ["id", "name", "landmark", "routes_display"]
+    column_list = ["id", "name", "landmark", "latitude", "longitude", "routes_display"]
     column_searchable_list = ["name", "landmark"]
     form_overrides = {"latitude": FloatField, "longitude": FloatField}
 

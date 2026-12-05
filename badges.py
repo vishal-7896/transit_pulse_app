@@ -46,6 +46,9 @@ BADGES = [
     {"id": "trip_finisher",  "name": "Trip Finisher",   "icon": "trip_finisher", "tier": "special",
      "metric": "trip_confirmations", "target": 1,
      "description": "Confirm arrival at a starred stop during a ride."},
+    {"id": "verified_spotter", "name": "Verified Spotter", "icon": "verified_spotter", "tier": "silver",
+     "metric": "gps_verified_count", "target": 5,
+     "description": "Share 5 sightings with location confirmed near a stop."},
 ]
 
 LEVELS = [
@@ -76,7 +79,9 @@ def _filter_plausible(rows):
     plausible = []
     last_seen = None
     last_stop = None
-    for seen_at, crowd_level, route_stop_id, direction, is_trip_conf in rows:
+    for row in rows:
+        seen_at, crowd_level, route_stop_id, direction, is_trip_conf = row[:5]
+        gps_verified = row[5] if len(row) > 5 else None
         local = _to_ist(seen_at)
         if 1 <= local.hour < 4:
             continue
@@ -85,12 +90,13 @@ def _filter_plausible(rows):
                 continue
         last_seen = seen_at
         last_stop = route_stop_id
-        plausible.append((seen_at, crowd_level, route_stop_id, direction, bool(is_trip_conf)))
+        plausible.append((seen_at, crowd_level, route_stop_id, direction, bool(is_trip_conf), gps_verified))
     return plausible
 
 def _scan(rows):
     metrics = {"total": 0, "with_crowd": 0, "stops": 0, "directions": 0,
-               "best_streak": 0, "early": 0, "night": 0, "trip_confirmations": 0}
+               "best_streak": 0, "early": 0, "night": 0, "trip_confirmations": 0,
+               "gps_verified_count": 0}
     timeline = {m: [] for m in metrics}
 
     def bump(metric, value, when):
@@ -103,12 +109,14 @@ def _scan(rows):
     last_day = None
     streak = 0
 
-    for seen_at, crowd_level, route_stop_id, direction, is_trip_conf in rows:
+    for seen_at, crowd_level, route_stop_id, direction, is_trip_conf, gps_verified in rows:
         bump("total", metrics["total"] + 1, seen_at)
         if crowd_level:
             bump("with_crowd", metrics["with_crowd"] + 1, seen_at)
         if is_trip_conf:
             bump("trip_confirmations", metrics["trip_confirmations"] + 1, seen_at)
+        if gps_verified is True:
+            bump("gps_verified_count", metrics["gps_verified_count"] + 1, seen_at)
 
         stop_ids.add(route_stop_id)
         bump("stops", len(stop_ids), seen_at)
@@ -150,7 +158,8 @@ def _current_streak(days, today):
 def evaluate(session, user_id):
     stmt = (
         select(Sighting.seen_at, Sighting.crowd_level,
-               Sighting.route_stop_id, Sighting.direction, Sighting.is_trip_confirmation)
+               Sighting.route_stop_id, Sighting.direction,
+               Sighting.is_trip_confirmation, Sighting.gps_verified)
         .where(Sighting.user_id == user_id)
         .order_by(Sighting.seen_at, Sighting.id)
     )
@@ -171,6 +180,7 @@ def evaluate(session, user_id):
         "best_streak": metrics["best_streak"],
         "stops_covered": metrics["stops"],
         "trip_confirmations": metrics["trip_confirmations"],
+        "gps_verified_sightings": metrics["gps_verified_count"],
         "level": _level_for(metrics["total"]),
     }
 
