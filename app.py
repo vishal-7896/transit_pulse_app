@@ -22,7 +22,9 @@ from eta import (
     path_route_stops,
     relation_along_direction,
     estimate_live_corridor_speed,
-    haversine_km
+    haversine_km,
+    resolve_stop_roles,
+    check_sighting_service_window
 )
 from auth_middleware import require_auth
 from admin_views import init_admin
@@ -529,9 +531,17 @@ def post_sighting():
             if not allow_trip_confirm:
                 return jsonify({"error": "too many requests"}), 429
 
+        route_stops = session.scalars(
+            select(RouteStop)
+            .where(RouteStop.route_id == current_rs.route_id)
+            .order_by(RouteStop.stop_order)
+        ).all()
+
         ist_now = now_utc + timedelta(hours=5, minutes=30)
-        if 1 <= ist_now.hour < 4:
-            return jsonify({"error": "Sightings are paused between 1:00 AM and 4:00 AM IST."}), 400
+        is_origin_stop, _, _, _ = resolve_stop_roles(route_stops, current_rs, direction)
+        window_ok, window_msg = check_sighting_service_window(ist_now, is_origin=is_origin_stop)
+        if not window_ok:
+            return jsonify({"error": window_msg, "code": "SERVICE_CLOSED"}), 400
 
         one_min_ago = now_utc - timedelta(seconds=60)
         recent_stop_sighting = session.scalars(
@@ -556,11 +566,6 @@ def post_sighting():
         if recent_stop_count >= 5:
             return jsonify({"error": "Stop sighting threshold reached for this minute. Please wait."}), 429
 
-        route_stops = session.scalars(
-            select(RouteStop)
-            .where(RouteStop.route_id == current_rs.route_id)
-            .order_by(RouteStop.stop_order)
-        ).all()
         hop_distances = compute_hop_distances(route_stops)
 
         speed_ok, implied_kmh = check_speed_anti_cheat(session, user_id, current_rs, route_stops, hop_distances, now_utc)

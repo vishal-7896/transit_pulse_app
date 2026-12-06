@@ -30,10 +30,49 @@
               }
             },
             function () {},
-            { enableHighAccuracy: false, timeout: 8000, maximumAge: 180000 }
+            { enableHighAccuracy: false, timeout: 6000, maximumAge: 900000 }
           );
         }).catch(function () {});
       } catch (e) {}
+    }
+
+    function requestPosition(options, guardMs) {
+      return new Promise(function (resolve) {
+        var done = false;
+        var timer = window.setTimeout(function () {
+          if (!done) {
+            done = true;
+            resolve({ coords: null, code: 3 });
+          }
+        }, guardMs);
+        try {
+          navigator.geolocation.getCurrentPosition(
+            function (pos) {
+              if (done) return;
+              done = true;
+              window.clearTimeout(timer);
+              if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
+                resolve({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude }, code: 0 });
+              } else {
+                resolve({ coords: null, code: 2 });
+              }
+            },
+            function (err) {
+              if (done) return;
+              done = true;
+              window.clearTimeout(timer);
+              resolve({ coords: null, code: err && err.code ? err.code : 2 });
+            },
+            options
+          );
+        } catch (e) {
+          if (!done) {
+            done = true;
+            window.clearTimeout(timer);
+            resolve({ coords: null, code: 2 });
+          }
+        }
+      });
     }
 
     async function captureOptionalGps() {
@@ -42,76 +81,35 @@
         return { coords: prewarmedGps.coords, reason: "verified" };
       }
 
-      var guardMs = 90000;
+      var isGranted = false;
       try {
         if (navigator.permissions && navigator.permissions.query) {
           var perm = await navigator.permissions.query({ name: "geolocation" });
           if (perm && perm.state === "denied") return { coords: null, reason: "denied" };
-          if (perm && perm.state === "granted") guardMs = 12000;
+          if (perm && perm.state === "granted") isGranted = true;
         }
       } catch (e) {}
 
-      return new Promise(function (resolve) {
-        var done = false;
-        var watchId = null;
-        var pendingErrors = 0;
-        var lastErrCode = 2;
-        var timer = window.setTimeout(function () {
-          finish(null, "timeout");
-        }, guardMs);
+      var net = await requestPosition(
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 900000 },
+        isGranted ? 7000 : 90000
+      );
+      if (net.coords) {
+        prewarmedGps = { coords: net.coords, capturedAt: Date.now() };
+        return { coords: net.coords, reason: "verified" };
+      }
+      if (net.code === 1) return { coords: null, reason: "denied" };
 
-        function cleanup() {
-          window.clearTimeout(timer);
-          if (watchId !== null && navigator.geolocation.clearWatch) {
-            try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
-            watchId = null;
-          }
-        }
-
-        function finish(coords, reason) {
-          if (done) return;
-          done = true;
-          cleanup();
-          if (coords) {
-            prewarmedGps = { coords: coords, capturedAt: Date.now() };
-          }
-          resolve({ coords: coords, reason: reason });
-        }
-
-        function onPos(pos) {
-          if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
-            finish({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }, "verified");
-          }
-        }
-
-        function onErr(err) {
-          var code = err && err.code ? err.code : 2;
-          if (code === 1) {
-            finish(null, "denied");
-            return;
-          }
-          lastErrCode = code;
-          pendingErrors += 1;
-          if (pendingErrors >= 2) {
-            finish(null, lastErrCode === 3 ? "timeout" : "unavailable");
-          }
-        }
-
-        try {
-          watchId = navigator.geolocation.watchPosition(
-            onPos,
-            onErr,
-            { enableHighAccuracy: true, timeout: 10000, maximumAge: 180000 }
-          );
-          navigator.geolocation.getCurrentPosition(
-            onPos,
-            onErr,
-            { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
-          );
-        } catch (e) {
-          finish(null, "unavailable");
-        }
-      });
+      var gps = await requestPosition(
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 900000 },
+        13000
+      );
+      if (gps.coords) {
+        prewarmedGps = { coords: gps.coords, capturedAt: Date.now() };
+        return { coords: gps.coords, reason: "verified" };
+      }
+      var reason = gps.code === 1 ? "denied" : gps.code === 3 ? "timeout" : "unavailable";
+      return { coords: null, reason: reason };
     }
 
     var qrBanner = document.getElementById("commuter-qr-banner");
@@ -1557,6 +1555,20 @@
       etaMeta.classList.add("eta-meta-error");
     }
 
+    function getClosedServiceMessage(stop) {
+      var now = new Date();
+      var utc = now.getTime() + (now.getTimezoneOffset() * 60000);
+      var ist = new Date(utc + (3600000 * 5.5));
+      var totalMins = ist.getHours() * 60 + ist.getMinutes();
+      if (totalMins < 345 || totalMins >= 1350) {
+        return "Service has ended for today (sightings reopen at 6:00 AM IST).";
+      }
+      if (isOriginStop(stop) && totalMins > 1230) {
+        return "Departures have closed for today (service runs 6:00 AM - 8:00 PM IST).";
+      }
+      return null;
+    }
+
     async function reportSighting(stop, button, etaValue, etaMeta) {
       if (!TransitPulseStorage.getUserId()) {
         openAuthModal("Verify your number once to earn your Scout badge and prevent spam.");
@@ -1570,6 +1582,13 @@
 
       if (!selectedStop || String(selectedStop.route_stop_id) !== String(stop.route_stop_id)) {
         showInlineInstruction("Please select this stop first.");
+        return;
+      }
+
+      var closedMsg = getClosedServiceMessage(stop);
+      if (closedMsg) {
+        etaMeta.className = "eta-meta eta-meta-warning";
+        etaMeta.textContent = closedMsg;
         return;
       }
 

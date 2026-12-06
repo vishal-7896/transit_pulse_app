@@ -408,6 +408,47 @@ def get_headway_schedule(is_origin=False, now_ist=None):
     }
 
 
+def resolve_stop_roles(route_stops, target_rs, direction):
+    primary_stops = [rs for rs in route_stops if not getattr(rs, "is_waypoint", False)] or route_stops
+    trunk_primary = [rs for rs in primary_stops if not getattr(rs, "branch_group", None)] or primary_stops
+    first_rs = trunk_primary[0]
+    branch_terminals = get_branch_terminals(route_stops, primary_only=True)
+    terminal_ids = {rs.id for rs in branch_terminals}
+
+    stop_name = target_rs.stop.name if target_rs and target_rs.stop else ""
+    stop_name_lower = stop_name.lower()
+    is_waypoint = bool(getattr(target_rs, "is_waypoint", False))
+
+    if is_waypoint:
+        is_origin = False
+        is_terminus = False
+    elif direction == 'return':
+        is_origin = (
+            target_rs.id in terminal_ids
+            or bool(getattr(target_rs, "branch_group", None))
+            or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
+        )
+        is_terminus = (target_rs.id == first_rs.id) or ('hapur' in stop_name_lower)
+    else:
+        is_origin = (target_rs.id == first_rs.id) or ('hapur' in stop_name_lower)
+        is_terminus = (
+            target_rs.id in terminal_ids
+            or bool(getattr(target_rs, "branch_group", None))
+            or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
+        )
+
+    return is_origin, is_terminus, first_rs, branch_terminals
+
+
+def check_sighting_service_window(ist_now, is_origin=False):
+    total_mins = ist_now.hour * 60 + ist_now.minute
+    if total_mins < 345 or total_mins >= 1350:
+        return False, "Service has ended for today (sightings reopen at 6:00 AM IST)."
+    if is_origin and total_mins > 1230:
+        return False, "Departures have closed for today (service runs 6:00 AM - 8:00 PM IST)."
+    return True, None
+
+
 def calculate_eta(route_stop_id, direction='forward'):
     with get_session() as session:
         this_stop = session.get(RouteStop, route_stop_id)
@@ -428,25 +469,8 @@ def calculate_eta(route_stop_id, direction='forward'):
             return {"status": "error", "message": "no route stops found"}, 404
 
         rs_by_id = {rs.id: rs for rs in route_stops}
-        primary_stops = [rs for rs in route_stops if not getattr(rs, "is_waypoint", False)] or route_stops
-        trunk_primary = [rs for rs in primary_stops if not getattr(rs, "branch_group", None)] or primary_stops
-        first_rs = trunk_primary[0]
-        branch_terminals = get_branch_terminals(route_stops, primary_only=True)
+        is_origin, is_terminus, first_rs, branch_terminals = resolve_stop_roles(route_stops, this_stop, direction)
         terminal_ids = {rs.id for rs in branch_terminals}
-
-        stop_name = this_stop.stop.name if this_stop.stop else ""
-        stop_name_lower = stop_name.lower()
-        is_this_waypoint = bool(getattr(this_stop, "is_waypoint", False))
-
-        if is_this_waypoint:
-            is_origin = False
-            is_terminus = False
-        elif direction == 'return':
-            is_origin = (this_stop.id in terminal_ids) or bool(getattr(this_stop, "branch_group", None)) or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
-            is_terminus = (this_stop.id == first_rs.id) or ('hapur' in stop_name_lower)
-        else:
-            is_origin = (this_stop.id == first_rs.id) or ('hapur' in stop_name_lower)
-            is_terminus = (this_stop.id in terminal_ids) or bool(getattr(this_stop, "branch_group", None)) or ('delhi' in stop_name_lower or 'anand vihar' in stop_name_lower or 'kaushambi' in stop_name_lower)
 
         now_ist = datetime.datetime.utcnow() + datetime.timedelta(hours=5, minutes=30)
         sched = get_headway_schedule(is_origin=is_origin, now_ist=now_ist)
