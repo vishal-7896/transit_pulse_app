@@ -14,23 +14,13 @@
 
     var userId = TransitPulseStorage.getUserId();
 
-    async function captureOptionalGps() {
-      if (!navigator.geolocation) return null;
-      var guardMs = 90000;
-      try {
-        if (navigator.permissions && navigator.permissions.query) {
-          var perm = await navigator.permissions.query({ name: "geolocation" });
-          if (perm && perm.state === "denied") return null;
-          if (perm && perm.state === "granted") guardMs = 12000;
-        }
-      } catch (e) {}
-
+    function getPositionOnce(options, guardMs) {
       return new Promise(function (resolve) {
         var done = false;
         var timer = window.setTimeout(function () {
           if (!done) {
             done = true;
-            resolve(null);
+            resolve({ coords: null, code: 3 });
           }
         }, guardMs);
         try {
@@ -40,27 +30,52 @@
               done = true;
               window.clearTimeout(timer);
               if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
-                resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
+                resolve({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude }, code: 0 });
               } else {
-                resolve(null);
+                resolve({ coords: null, code: 2 });
               }
             },
-            function () {
+            function (err) {
               if (done) return;
               done = true;
               window.clearTimeout(timer);
-              resolve(null);
+              resolve({ coords: null, code: err && err.code ? err.code : 2 });
             },
-            { enableHighAccuracy: false, timeout: 10000, maximumAge: 120000 }
+            options
           );
         } catch (e) {
           if (!done) {
             done = true;
             window.clearTimeout(timer);
-            resolve(null);
+            resolve({ coords: null, code: 2 });
           }
         }
       });
+    }
+
+    async function captureOptionalGps() {
+      if (!navigator.geolocation) return null;
+      var firstGuardMs = 90000;
+      try {
+        if (navigator.permissions && navigator.permissions.query) {
+          var perm = await navigator.permissions.query({ name: "geolocation" });
+          if (perm && perm.state === "denied") return null;
+          if (perm && perm.state === "granted") firstGuardMs = 9000;
+        }
+      } catch (e) {}
+
+      var first = await getPositionOnce(
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 120000 },
+        firstGuardMs
+      );
+      if (first.coords) return first.coords;
+      if (first.code === 1) return null;
+
+      var fallback = await getPositionOnce(
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 300000 },
+        7000
+      );
+      return fallback.coords;
     }
 
     var qrBanner = document.getElementById("commuter-qr-banner");
