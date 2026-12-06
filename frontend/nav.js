@@ -29,7 +29,7 @@
     return "home";
   }
 
-  function initPosterInstallPrompt() {
+  function initInstallPrompt() {
     var urlParams = new URLSearchParams(window.location.search);
     var src = urlParams.get("src");
     if (src === "poster") {
@@ -38,12 +38,18 @@
       } catch (e) {}
     }
     var isPosterScan = (src === "poster") || (sessionStorage.getItem("tp_scan_src") === "poster");
-    if (!isPosterScan) return;
 
     var isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
     if (isStandalone) return;
 
-    if (sessionStorage.getItem("tp_install_banner_dismissed") === "1") return;
+    var isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "") || window.innerWidth <= 640;
+    if (!isPosterScan && !isMobile && !deferredInstallPrompt) return;
+
+    var isDismissed = false;
+    try {
+      isDismissed = localStorage.getItem("tp_install_banner_dismissed") === "1" || sessionStorage.getItem("tp_install_banner_dismissed") === "1";
+    } catch (e) {}
+    if (isDismissed) return;
 
     setTimeout(function () {
       if (document.getElementById("poster-install-banner")) return;
@@ -53,15 +59,16 @@
       banner.id = "poster-install-banner";
       banner.setAttribute("role", "dialog");
       banner.setAttribute("aria-labelledby", "pib-title");
+      var pillText = isPosterScan ? "STOP POSTER SCAN" : "INSTALL APP";
       banner.innerHTML = '<button class="pib-close" id="pib-close-btn" aria-label="Dismiss">✕</button>' +
         '<div class="pib-content">' +
           '<div class="pib-icon-wrap" aria-hidden="true">' +
             '<svg viewBox="0 0 24 24" class="pib-icon"><path d="M12 2v13m0 0l-4-4m4 4l4-4M3 17v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>' +
           '</div>' +
           '<div class="pib-text">' +
-            '<span class="pib-tag">STOP POSTER SCAN</span>' +
+            '<span class="pib-tag">' + pillText + '</span>' +
             '<h3 class="pib-title" id="pib-title">Add to your Home Screen</h3>' +
-            '<p class="pib-desc" id="pib-desc">1-tap live arrival countdowns every time you\'re waiting at this bus stop.</p>' +
+            '<p class="pib-desc" id="pib-desc">1-tap live arrival countdowns every time you\'re waiting at a bus stop.</p>' +
           '</div>' +
         '</div>' +
         '<div class="pib-action-row">' +
@@ -85,6 +92,7 @@
           if (banner.parentNode) banner.parentNode.removeChild(banner);
         }, 300);
         try {
+          localStorage.setItem("tp_install_banner_dismissed", "1");
           sessionStorage.setItem("tp_install_banner_dismissed", "1");
         } catch (e) {}
       }
@@ -143,7 +151,7 @@
       window.localStorage.removeItem("tp_active_trip");
     } catch (e) {}
 
-    initPosterInstallPrompt();
+    initInstallPrompt();
   });
 
   window.TransitPulseTrip = {

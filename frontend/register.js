@@ -18,6 +18,11 @@
     var authSwitchText = document.getElementById("auth-switch-text");
     var authSwitchBtn = document.getElementById("auth-switch-btn");
     var messageBox = document.getElementById("register-message");
+    var returningCard = document.getElementById("returning-card");
+
+    if (returningCard && window.TransitPulseStorage && TransitPulseStorage.getUserId()) {
+      returningCard.classList.remove("is-hidden");
+    }
 
     if (!form || !phoneInput || !registerButton || !messageBox) return;
 

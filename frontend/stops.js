@@ -16,12 +16,12 @@
 
     async function captureOptionalGps() {
       if (!navigator.geolocation) return null;
-      var outerTimeoutMs = 8000;
+      var guardMs = 90000;
       try {
         if (navigator.permissions && navigator.permissions.query) {
           var perm = await navigator.permissions.query({ name: "geolocation" });
           if (perm && perm.state === "denied") return null;
-          if (perm && perm.state === "prompt") outerTimeoutMs = 25000;
+          if (perm && perm.state === "granted") guardMs = 12000;
         }
       } catch (e) {}
 
@@ -32,7 +32,7 @@
             done = true;
             resolve(null);
           }
-        }, outerTimeoutMs);
+        }, guardMs);
         try {
           navigator.geolocation.getCurrentPosition(
             function (pos) {
@@ -51,7 +51,7 @@
               window.clearTimeout(timer);
               resolve(null);
             },
-            { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 }
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 120000 }
           );
         } catch (e) {
           if (!done) {
@@ -1636,6 +1636,9 @@
           return;
         }
 
+        if (typeof navigator.vibrate === "function") {
+          try { navigator.vibrate(18); } catch (e) {}
+        }
         setButtonLoading(submitBtn, "Checking location...");
 
         try {
