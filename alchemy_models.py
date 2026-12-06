@@ -128,6 +128,7 @@ class Sighting(Base):
     is_trip_confirmation: Mapped[bool] = mapped_column(Boolean, default=False)
     gps_verified: Mapped[Optional[bool]] = mapped_column(Boolean, default=None)
     gps_distance_km: Mapped[Optional[float]] = mapped_column(Float, default=None)
+    gps_status: Mapped[Optional[str]] = mapped_column(String, default=None)
 
     __table_args__ = (
         CheckConstraint("direction IN ('forward', 'return')", name="check_direction"),
@@ -193,6 +194,8 @@ def ensure_schema_columns(target_engine):
             if "gps_distance_km" not in s_cols:
                 col_type = "REAL" if is_sqlite else "DOUBLE PRECISION"
                 conn.execute(text(f"ALTER TABLE sighting ADD COLUMN gps_distance_km {col_type}"))
+            if "gps_status" not in s_cols:
+                conn.execute(text("ALTER TABLE sighting ADD COLUMN gps_status VARCHAR"))
         if inspector.has_table("user"):
             u_cols = {c["name"] for c in inspector.get_columns("user")}
             if "firebase_uid" not in u_cols:

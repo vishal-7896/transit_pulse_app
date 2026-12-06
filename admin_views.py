@@ -699,8 +699,8 @@ class RouteAdmin(SecureModelView):
 
 
 class SightingAdmin(SecureModelView):
-    column_list = ["id", "route_stop", "user", "operator", "direction", "crowd_level", "gps_verified", "gps_distance_km", "is_trip_confirmation", "seen_at"]
-    column_filters = ["direction", "crowd_level", "gps_verified", "is_trip_confirmation", "seen_at"]
+    column_list = ["id", "route_stop", "user", "operator", "direction", "crowd_level", "gps_verified", "gps_status", "gps_distance_km", "is_trip_confirmation", "seen_at"]
+    column_filters = ["direction", "crowd_level", "gps_verified", "gps_status", "is_trip_confirmation", "seen_at"]
     column_default_sort = ("seen_at", True)
     form_choices = {
         "direction": [("forward", "Forward"), ("return", "Return")],

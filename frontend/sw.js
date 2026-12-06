@@ -1,4 +1,4 @@
-const CACHE_NAME = 'transitpulse-v39';
+const CACHE_NAME = 'transitpulse-v40';
 
 const ASSETS_TO_CACHE = [
   '/',
@@ -63,26 +63,45 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+
+  if (url.origin !== self.location.origin) return;
 
   if (url.pathname === '/ping' ||
       url.pathname === '/routes' ||
       url.pathname.startsWith('/routes/') ||
-      url.pathname.startsWith('/eta') || 
-      url.pathname.startsWith('/operators') || 
+      url.pathname.startsWith('/eta') ||
+      url.pathname.startsWith('/operators') ||
       url.pathname.startsWith('/sighting') ||
       url.pathname.startsWith('/favorites') ||
       url.pathname === '/profile' ||
       url.pathname === '/feedback' ||
       url.pathname.startsWith('/analytics') ||
-      (url.pathname === '/register' && event.request.method === 'POST') ||
-      url.pathname.startsWith('/admin')) {
+      url.pathname === '/register' ||
+      url.pathname.startsWith('/admin') ||
+      url.pathname === '/sw.js') {
+    return;
+  }
+
+  if (url.pathname.startsWith('/fonts/') || url.pathname.startsWith('/icons/')) {
+    event.respondWith(
+      caches.match(event.request).then((cachedResponse) => {
+        return cachedResponse || fetch(event.request);
+      })
+    );
     return;
   }
 
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      return cachedResponse || fetch(event.request);
-    })
+    fetch(event.request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.ok) {
+          const clone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return networkResponse;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

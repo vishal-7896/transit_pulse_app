@@ -13,69 +13,105 @@
     var returnButton = document.getElementById("return-btn");
 
     var userId = TransitPulseStorage.getUserId();
+    var prewarmedGps = null;
 
-    function getPositionOnce(options, guardMs) {
-      return new Promise(function (resolve) {
-        var done = false;
-        var timer = window.setTimeout(function () {
-          if (!done) {
-            done = true;
-            resolve({ coords: null, code: 3 });
-          }
-        }, guardMs);
-        try {
+    function warmGpsIfGranted() {
+      if (!navigator.geolocation || !navigator.permissions || !navigator.permissions.query) return;
+      try {
+        navigator.permissions.query({ name: "geolocation" }).then(function (perm) {
+          if (!perm || perm.state !== "granted") return;
           navigator.geolocation.getCurrentPosition(
             function (pos) {
-              if (done) return;
-              done = true;
-              window.clearTimeout(timer);
               if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
-                resolve({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude }, code: 0 });
-              } else {
-                resolve({ coords: null, code: 2 });
+                prewarmedGps = {
+                  coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+                  capturedAt: Date.now()
+                };
               }
             },
-            function (err) {
-              if (done) return;
-              done = true;
-              window.clearTimeout(timer);
-              resolve({ coords: null, code: err && err.code ? err.code : 2 });
-            },
-            options
+            function () {},
+            { enableHighAccuracy: false, timeout: 8000, maximumAge: 180000 }
           );
-        } catch (e) {
-          if (!done) {
-            done = true;
-            window.clearTimeout(timer);
-            resolve({ coords: null, code: 2 });
-          }
-        }
-      });
+        }).catch(function () {});
+      } catch (e) {}
     }
 
     async function captureOptionalGps() {
-      if (!navigator.geolocation) return null;
-      var firstGuardMs = 90000;
+      if (!navigator.geolocation) return { coords: null, reason: "unsupported" };
+      if (prewarmedGps && (Date.now() - prewarmedGps.capturedAt) <= 90000) {
+        return { coords: prewarmedGps.coords, reason: "verified" };
+      }
+
+      var guardMs = 90000;
       try {
         if (navigator.permissions && navigator.permissions.query) {
           var perm = await navigator.permissions.query({ name: "geolocation" });
-          if (perm && perm.state === "denied") return null;
-          if (perm && perm.state === "granted") firstGuardMs = 9000;
+          if (perm && perm.state === "denied") return { coords: null, reason: "denied" };
+          if (perm && perm.state === "granted") guardMs = 12000;
         }
       } catch (e) {}
 
-      var first = await getPositionOnce(
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 120000 },
-        firstGuardMs
-      );
-      if (first.coords) return first.coords;
-      if (first.code === 1) return null;
+      return new Promise(function (resolve) {
+        var done = false;
+        var watchId = null;
+        var pendingErrors = 0;
+        var lastErrCode = 2;
+        var timer = window.setTimeout(function () {
+          finish(null, "timeout");
+        }, guardMs);
 
-      var fallback = await getPositionOnce(
-        { enableHighAccuracy: false, timeout: 6000, maximumAge: 300000 },
-        7000
-      );
-      return fallback.coords;
+        function cleanup() {
+          window.clearTimeout(timer);
+          if (watchId !== null && navigator.geolocation.clearWatch) {
+            try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
+            watchId = null;
+          }
+        }
+
+        function finish(coords, reason) {
+          if (done) return;
+          done = true;
+          cleanup();
+          if (coords) {
+            prewarmedGps = { coords: coords, capturedAt: Date.now() };
+          }
+          resolve({ coords: coords, reason: reason });
+        }
+
+        function onPos(pos) {
+          if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
+            finish({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }, "verified");
+          }
+        }
+
+        function onErr(err) {
+          var code = err && err.code ? err.code : 2;
+          if (code === 1) {
+            finish(null, "denied");
+            return;
+          }
+          lastErrCode = code;
+          pendingErrors += 1;
+          if (pendingErrors >= 2) {
+            finish(null, lastErrCode === 3 ? "timeout" : "unavailable");
+          }
+        }
+
+        try {
+          watchId = navigator.geolocation.watchPosition(
+            onPos,
+            onErr,
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 180000 }
+          );
+          navigator.geolocation.getCurrentPosition(
+            onPos,
+            onErr,
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
+          );
+        } catch (e) {
+          finish(null, "unavailable");
+        }
+      });
     }
 
     var qrBanner = document.getElementById("commuter-qr-banner");
@@ -1543,6 +1579,7 @@
     function showSightingPicker(stop, button, etaValue, etaMeta) {
       var existingPicker = document.getElementById("sighting-picker");
       if (existingPicker) existingPicker.remove();
+      warmGpsIfGranted();
 
       var picker = document.createElement("div");
       picker.id = "sighting-picker";
@@ -1657,17 +1694,18 @@
         setButtonLoading(submitBtn, "Checking location...");
 
         try {
-          var gpsCoords = await captureOptionalGps();
+          var gpsResult = await captureOptionalGps();
           setButtonLoading(submitBtn, "Sending...");
           var sightingPayload = {
             route_stop_id: stop.route_stop_id,
             direction: selectedDirection,
             operator_id: selectedOperatorId,
-            crowd_level: selectedCrowdLevel
+            crowd_level: selectedCrowdLevel,
+            gps_status: gpsResult && gpsResult.reason ? gpsResult.reason : "missing"
           };
-          if (gpsCoords) {
-            sightingPayload.latitude = gpsCoords.latitude;
-            sightingPayload.longitude = gpsCoords.longitude;
+          if (gpsResult && gpsResult.coords) {
+            sightingPayload.latitude = gpsResult.coords.latitude;
+            sightingPayload.longitude = gpsResult.coords.longitude;
           }
           var sightingResult = await TransitPulseAPI.reportSighting(sightingPayload);
 

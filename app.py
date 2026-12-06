@@ -570,9 +570,12 @@ def post_sighting():
                 "implied_speed_kmh": implied_kmh
             }), 400
 
+        raw_gps_status = (data.get('gps_status') or '').strip().lower()
+        allowed_gps_statuses = {"denied", "timeout", "unavailable", "unsupported", "missing"}
         stop_obj = session.get(Stop, current_rs.stop_id)
         gps_verified = None
         gps_distance_km = None
+        gps_status = None
         max_dist_km = 4.0 if is_trip_confirmation else 2.5
         if stop_obj and stop_obj.latitude is not None and stop_obj.longitude is not None:
             if user_lat is not None and user_lon is not None:
@@ -585,8 +588,10 @@ def post_sighting():
                         "gps_distance_km": round(gps_distance_km, 1)
                     }), 400
                 gps_verified = True
+                gps_status = "verified"
             else:
                 gps_verified = False
+                gps_status = raw_gps_status if raw_gps_status in allowed_gps_statuses else "missing"
 
         try:
             _, badges_before = badges.evaluate(session, user_id)
@@ -604,7 +609,8 @@ def post_sighting():
             service_type=service_type,
             is_trip_confirmation=is_trip_confirmation,
             gps_verified=gps_verified,
-            gps_distance_km=gps_distance_km
+            gps_distance_km=gps_distance_km,
+            gps_status=gps_status
         )
         session.add(sighting)
 
@@ -891,6 +897,10 @@ def serve_static(filename):
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_EXTENSIONS:
         abort(404)
+    if filename == 'sw.js':
+        resp = send_from_directory(FRONTEND_DIR, filename, max_age=0)
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return resp
     return send_from_directory(FRONTEND_DIR, filename)
 
 
