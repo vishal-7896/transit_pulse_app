@@ -466,6 +466,51 @@ main {
   color: var(--muted);
 }
 
+.rib-y::before {
+  bottom: 87.5px;
+  left: calc(50% / var(--rib-cols, 10));
+  right: calc(100% * (var(--rib-cols, 10) - var(--main-count, 9) + 0.5) / var(--rib-cols, 10));
+}
+
+.rib-y .rs:not(.is-spur) {
+  padding-bottom: 52px;
+}
+
+.rib-y .rs.is-main-start i,
+.rib-y .rs.is-main-end i,
+.rib-y .rs.is-spur i {
+  background: var(--acc);
+}
+
+.rib-y .rs.sel i {
+  background: var(--bg);
+}
+
+.rib-y-spur {
+  position: absolute;
+  bottom: 37px;
+  left: calc(100% * (var(--hub-col, 8) - 0.5) / var(--rib-cols, 10));
+  width: calc(100% * var(--spur-span, 2) / var(--rib-cols, 10));
+  height: 52px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.rib-y-spur path {
+  fill: none;
+  stroke: #d9d2bf;
+  stroke-width: 3px;
+  opacity: .85;
+}
+
+@media (max-width: 980px) {
+  .rib-y {
+    overflow-x: auto;
+    min-width: 780px;
+  }
+}
+
 .stats {
   display: grid;
   grid-template-columns: auto auto auto 1fr;

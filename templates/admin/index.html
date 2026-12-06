@@ -31,7 +31,35 @@
       </span>
     </h2>
 
-    {% if chain_stops %}
+    {% if has_y_branch %}
+      <div class="rib rib-y" style="grid-template-columns: repeat({{ total_chain_cols }}, 1fr); --rib-cols: {{ total_chain_cols }}; --main-count: {{ main_stops|length }}; --hub-col: {{ branch_hub_col }}; --spur-span: {{ total_chain_cols - branch_hub_col }};">
+        {% for s in main_stops %}
+          {% set next_stop = None if (filtered_stop and filtered_stop.id == s.route_stop_id) else s.route_stop_id %}
+          <a class="rs {% if s.is_selected %}sel{% endif %} {% if s.is_waypoint %}wp{% endif %} {% if loop.first %}is-main-start{% endif %} {% if loop.last %}is-main-end{% endif %}"
+             href="{{ url_for('admin.index', range=range_key, route_id=selected_route.id if selected_route else None, stop_id=next_stop) }}">
+            <span class="bv {% if s.count == 0 %}z{% endif %}">{{ s.count }}</span>
+            <span class="bar" style="height:{{ s.bar_px }}px"></span>
+            <span class="rn">{{ s.name }}</span>
+            <i></i>
+            <span class="rk">{{ s.km_label }}</span>
+          </a>
+        {% endfor %}
+        {% for s in spur_stops %}
+          {% set next_stop = None if (filtered_stop and filtered_stop.id == s.route_stop_id) else s.route_stop_id %}
+          <a class="rs is-spur {% if s.is_selected %}sel{% endif %}"
+             href="{{ url_for('admin.index', range=range_key, route_id=selected_route.id if selected_route else None, stop_id=next_stop) }}">
+            <span class="bv {% if s.count == 0 %}z{% endif %}">{{ s.count }}</span>
+            <span class="bar" style="height:{{ s.bar_px }}px"></span>
+            <span class="rn">{{ s.name }}</span>
+            <i></i>
+            <span class="rk">{{ s.km_label }}</span>
+          </a>
+        {% endfor %}
+        <svg class="rib-y-spur" viewBox="0 0 200 52" preserveAspectRatio="none" aria-hidden="true">
+          <path vector-effect="non-scaling-stroke" d="M 0 0 L 24 0 C 38 0, 34 52, 48 52 L 200 52" />
+        </svg>
+      </div>
+    {% elif chain_stops %}
       <div class="rib" style="grid-template-columns: repeat({{ chain_stops|length }}, 1fr);">
         {% for s in chain_stops %}
           {% set next_stop = None if (filtered_stop and filtered_stop.id == s.route_stop_id) else s.route_stop_id %}

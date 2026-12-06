@@ -174,21 +174,39 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
             filtered_rs = next((rs for rs in route_stops if rs.id == stop_id), None)
 
         chain_stops = []
+        main_stops = []
+        spur_stops = []
+        first_branch_group = None
         for idx, rs in enumerate(route_stops):
             cnt = stop_counts.get(rs.id, 0)
             bar_px = 3 if cnt == 0 or max_stop_count == 0 else max(8, round((cnt / max_stop_count) * 64))
+            bar_w_px = 4 if cnt == 0 or max_stop_count == 0 else max(10, round((cnt / max_stop_count) * 44))
             is_busiest = max_stop_count > 0 and cnt == max_stop_count
             is_selected = filtered_rs.id == rs.id if filtered_rs else is_busiest
-            chain_stops.append({
+            bg = getattr(rs, "branch_group", None)
+            if bg and first_branch_group is None:
+                first_branch_group = bg
+            item = {
                 "route_stop_id": rs.id,
                 "name": rs.stop.name if rs.stop else f"Stop {rs.stop_order}",
                 "km_label": _fmt_km(hop_distances.get(rs.stop_order, 0.0)),
                 "count": cnt,
                 "bar_px": bar_px,
+                "bar_w_px": bar_w_px,
                 "is_selected": is_selected,
                 "is_waypoint": bool(getattr(rs, "is_waypoint", False)),
-                "is_terminus": idx == 0 or bool(getattr(rs, "branch_group", None)) or idx == len(route_stops) - 1,
-            })
+                "branch_group": bg,
+                "is_terminus": idx == 0 or bool(bg) or idx == len(route_stops) - 1,
+            }
+            chain_stops.append(item)
+            if not bg or bg == first_branch_group:
+                main_stops.append(item)
+            else:
+                spur_stops.append(item)
+
+        has_y_branch = bool(first_branch_group and spur_stops)
+        branch_hub_col = max(1, sum(1 for s in main_stops if not s["branch_group"]))
+        total_chain_cols = len(main_stops) + len(spur_stops) if has_y_branch else len(main_stops)
 
         scoped_curr = [
             s for s in curr_sightings
@@ -447,6 +465,11 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
             "window_label": window_label,
             "filtered_stop": filtered_rs,
             "chain_stops": chain_stops,
+            "main_stops": main_stops,
+            "spur_stops": spur_stops,
+            "branch_hub_col": branch_hub_col,
+            "total_chain_cols": total_chain_cols,
+            "has_y_branch": has_y_branch,
             "sightings_total": sightings_total,
             "delta_label": delta_label,
             "delta_neg": delta_neg,
