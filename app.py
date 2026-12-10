@@ -24,6 +24,7 @@ from eta import (
     estimate_live_corridor_speed,
     haversine_km,
     resolve_stop_roles,
+    compute_origin_travel_minutes,
     check_sighting_service_window
 )
 from auth_middleware import require_auth
@@ -180,6 +181,8 @@ def get_stops(route_id):
             "name": format_delhi_terminus(rs.stop.name),
             "landmark": format_delhi_landmark(rs.stop.name, rs.stop.landmark),
             "avg_travel_seconds": rs.avg_travel_seconds,
+            "forward_travel_minutes": compute_origin_travel_minutes(route_stops, rs, "forward"),
+            "return_travel_minutes": compute_origin_travel_minutes(route_stops, rs, "return"),
             "distance_km": hop_distances.get(rs.stop_order, 0.0),
             "is_waypoint": bool(getattr(rs, "is_waypoint", False)),
             "branch_group": getattr(rs, "branch_group", None)
@@ -539,7 +542,10 @@ def post_sighting():
 
         ist_now = now_utc + timedelta(hours=5, minutes=30)
         is_origin_stop, _, _, _ = resolve_stop_roles(route_stops, current_rs, direction)
-        window_ok, window_msg = check_sighting_service_window(ist_now, is_origin=is_origin_stop)
+        cum_travel_min = compute_origin_travel_minutes(route_stops, current_rs, direction)
+        window_ok, window_msg = check_sighting_service_window(
+            ist_now, is_origin=is_origin_stop, cum_travel_min=cum_travel_min
+        )
         if not window_ok:
             return jsonify({"error": window_msg, "code": "SERVICE_CLOSED"}), 400
 

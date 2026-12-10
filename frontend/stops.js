@@ -1555,6 +1555,15 @@
       etaMeta.classList.add("eta-meta-error");
     }
 
+    function getStopTravelMinutes(stop) {
+      if (!stop) return 0;
+      var raw = selectedDirection === "return"
+        ? stop.return_travel_minutes
+        : stop.forward_travel_minutes;
+      var val = Number(raw);
+      return isFinite(val) && val > 0 ? Math.round(val) : 0;
+    }
+
     function getClosedServiceMessage(stop) {
       var now = new Date();
       var utc = now.getTime() + (now.getTimezoneOffset() * 60000);
@@ -1565,6 +1574,10 @@
       }
       if (isOriginStop(stop) && totalMins > 1230) {
         return "Departures have closed for today (service runs 6:00 AM - 8:00 PM IST).";
+      }
+      var cumMins = getStopTravelMinutes(stop);
+      if (totalMins > (1230 + cumMins)) {
+        return "Service has ended at this stop for today (last bus ~" + formatClock12h(1200 + cumMins) + " IST; reopens 6:00 AM).";
       }
       return null;
     }

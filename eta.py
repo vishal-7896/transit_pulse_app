@@ -440,12 +440,35 @@ def resolve_stop_roles(route_stops, target_rs, direction):
     return is_origin, is_terminus, first_rs, branch_terminals
 
 
-def check_sighting_service_window(ist_now, is_origin=False):
+def compute_origin_travel_minutes(route_stops, target_rs, direction):
+    is_origin, _, first_rs, branch_terminals = resolve_stop_roles(route_stops, target_rs, direction)
+    if is_origin:
+        return 0
+    travel_times = {rs.stop_order: (rs.avg_travel_seconds or 0) for rs in route_stops}
+    if direction == 'return':
+        candidates = [
+            c for c in [
+                graph_span_sum(route_stops, travel_times, term_rs, target_rs)
+                for term_rs in branch_terminals
+            ]
+            if c is not None
+        ]
+        cum_sec = max(candidates) if candidates else 0
+    else:
+        cum_sec = graph_span_sum(route_stops, travel_times, first_rs, target_rs) or 0
+    return max(0, round(cum_sec / 60.0))
+
+
+def check_sighting_service_window(ist_now, is_origin=False, cum_travel_min=0):
     total_mins = ist_now.hour * 60 + ist_now.minute
     if total_mins < 345 or total_mins >= 1350:
         return False, "Service has ended for today (sightings reopen at 6:00 AM IST)."
     if is_origin and total_mins > 1230:
         return False, "Departures have closed for today (service runs 6:00 AM - 8:00 PM IST)."
+    offset_mins = max(0, int(cum_travel_min or 0))
+    if total_mins > (1230 + offset_mins):
+        last_bus_str = format_clock12h(1200 + offset_mins)
+        return False, f"Service has ended at this stop for today (last bus ~{last_bus_str} IST; reopens 6:00 AM)."
     return True, None
 
 

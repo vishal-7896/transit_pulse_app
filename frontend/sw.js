@@ -1,4 +1,4 @@
-const CACHE_NAME = 'transitpulse-v42';
+const CACHE_NAME = 'transitpulse-v43';
 
 const ASSETS_TO_CACHE = [
   '/',
