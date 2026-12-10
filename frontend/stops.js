@@ -15,6 +15,25 @@
     var userId = TransitPulseStorage.getUserId();
     var prewarmedGps = null;
 
+    function haversineKmClient(lat1, lon1, lat2, lon2) {
+      var r = 6371.0;
+      var toRad = Math.PI / 180.0;
+      var dLat = (lat2 - lat1) * toRad;
+      var dLon = (lon2 - lon1) * toRad;
+      var a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+        + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad)
+        * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return 2 * r * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+    function stopDistanceKm(coords, stop) {
+      if (!coords || !stop) return NaN;
+      var sLat = Number(stop.latitude);
+      var sLon = Number(stop.longitude);
+      if (!isFinite(sLat) || !isFinite(sLon)) return NaN;
+      return haversineKmClient(coords.latitude, coords.longitude, sLat, sLon);
+    }
+
     function warmGpsIfGranted() {
       if (!navigator.geolocation || !navigator.permissions || !navigator.permissions.query) return;
       try {
@@ -25,12 +44,13 @@
               if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
                 prewarmedGps = {
                   coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+                  accuracy: isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
                   capturedAt: Date.now()
                 };
               }
             },
             function () {},
-            { enableHighAccuracy: false, timeout: 6000, maximumAge: 900000 }
+            { enableHighAccuracy: false, timeout: 5000, maximumAge: 15000 }
           );
         }).catch(function () {});
       } catch (e) {}
@@ -42,7 +62,7 @@
         var timer = window.setTimeout(function () {
           if (!done) {
             done = true;
-            resolve({ coords: null, code: 3 });
+            resolve({ coords: null, accuracy: null, code: 3 });
           }
         }, guardMs);
         try {
@@ -52,16 +72,20 @@
               done = true;
               window.clearTimeout(timer);
               if (pos && pos.coords && isFinite(pos.coords.latitude) && isFinite(pos.coords.longitude)) {
-                resolve({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude }, code: 0 });
+                resolve({
+                  coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+                  accuracy: isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+                  code: 0
+                });
               } else {
-                resolve({ coords: null, code: 2 });
+                resolve({ coords: null, accuracy: null, code: 2 });
               }
             },
             function (err) {
               if (done) return;
               done = true;
               window.clearTimeout(timer);
-              resolve({ coords: null, code: err && err.code ? err.code : 2 });
+              resolve({ coords: null, accuracy: null, code: err && err.code ? err.code : 2 });
             },
             options
           );
@@ -69,16 +93,23 @@
           if (!done) {
             done = true;
             window.clearTimeout(timer);
-            resolve({ coords: null, code: 2 });
+            resolve({ coords: null, accuracy: null, code: 2 });
           }
         }
       });
     }
 
-    async function captureOptionalGps() {
+    async function captureOptionalGps(stop) {
       if (!navigator.geolocation) return { coords: null, reason: "unsupported" };
-      if (prewarmedGps && (Date.now() - prewarmedGps.capturedAt) <= 90000) {
-        return { coords: prewarmedGps.coords, reason: "verified" };
+      if (prewarmedGps) {
+        var ageMs = Date.now() - prewarmedGps.capturedAt;
+        var preAccOk = prewarmedGps.accuracy !== null && isFinite(prewarmedGps.accuracy) && prewarmedGps.accuracy <= 400;
+        var preDist = stopDistanceKm(prewarmedGps.coords, stop);
+        var preInRange = !isFinite(preDist) || preDist <= 2.5;
+        if (ageMs <= 15000 && preAccOk && preInRange) {
+          return { coords: prewarmedGps.coords, reason: "verified" };
+        }
+        prewarmedGps = null;
       }
 
       var isGranted = false;
@@ -91,22 +122,41 @@
       } catch (e) {}
 
       var net = await requestPosition(
-        { enableHighAccuracy: false, timeout: 6000, maximumAge: 900000 },
-        isGranted ? 7000 : 90000
+        { enableHighAccuracy: false, timeout: 5000, maximumAge: 15000 },
+        isGranted ? 6000 : 90000
       );
-      if (net.coords) {
-        prewarmedGps = { coords: net.coords, capturedAt: Date.now() };
-        return { coords: net.coords, reason: "verified" };
-      }
       if (net.code === 1) return { coords: null, reason: "denied" };
 
+      if (net.coords) {
+        var netDist = stopDistanceKm(net.coords, stop);
+        var isCoarse = net.accuracy === null || !isFinite(net.accuracy) || net.accuracy > 500;
+        var isFarFromStop = isFinite(netDist) && netDist > 2.5;
+        if (!isCoarse && !isFarFromStop) {
+          prewarmedGps = { coords: net.coords, accuracy: net.accuracy, capturedAt: Date.now() };
+          return { coords: net.coords, reason: "verified" };
+        }
+      }
+
       var gps = await requestPosition(
-        { enableHighAccuracy: true, timeout: 12000, maximumAge: 900000 },
-        13000
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+        11000
       );
       if (gps.coords) {
-        prewarmedGps = { coords: gps.coords, capturedAt: Date.now() };
+        prewarmedGps = { coords: gps.coords, accuracy: gps.accuracy, capturedAt: Date.now() };
         return { coords: gps.coords, reason: "verified" };
+      }
+      if (net.coords) {
+        return { coords: net.coords, reason: "verified" };
+      }
+      if (gps.code !== 1) {
+        var cached = await requestPosition(
+          { enableHighAccuracy: false, timeout: 2000, maximumAge: 180000 },
+          2500
+        );
+        if (cached.coords) {
+          prewarmedGps = { coords: cached.coords, accuracy: cached.accuracy, capturedAt: Date.now() };
+          return { coords: cached.coords, reason: "verified" };
+        }
       }
       var reason = gps.code === 1 ? "denied" : gps.code === 3 ? "timeout" : "unavailable";
       return { coords: null, reason: reason };
@@ -255,10 +305,14 @@
 
     document.addEventListener("visibilitychange", function () {
       if (!document.hidden) {
+        prewarmedGps = null;
         checkCooldown();
       }
     });
-    window.addEventListener("pageshow", checkCooldown);
+    window.addEventListener("pageshow", function () {
+      prewarmedGps = null;
+      checkCooldown();
+    });
 
     function stopCountdown() {
       window.clearInterval(tickTimer);
@@ -1726,7 +1780,7 @@
         setButtonLoading(submitBtn, "Checking location...");
 
         try {
-          var gpsResult = await captureOptionalGps();
+          var gpsResult = await captureOptionalGps(stop);
           setButtonLoading(submitBtn, "Sending...");
           var sightingPayload = {
             route_stop_id: stop.route_stop_id,
@@ -1769,6 +1823,7 @@
           resetButton(submitBtn, defaultSubmitText);
 
           if (error && error.data && error.data.code === "GPS_TOO_FAR") {
+            prewarmedGps = null;
             etaMeta.className = "eta-meta eta-meta-error";
             etaMeta.textContent = "Please choose the stop you are currently at.";
             showWrongStopPopup(

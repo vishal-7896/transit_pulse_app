@@ -183,6 +183,8 @@ def get_stops(route_id):
             "avg_travel_seconds": rs.avg_travel_seconds,
             "forward_travel_minutes": compute_origin_travel_minutes(route_stops, rs, "forward"),
             "return_travel_minutes": compute_origin_travel_minutes(route_stops, rs, "return"),
+            "latitude": rs.stop.latitude,
+            "longitude": rs.stop.longitude,
             "distance_km": hop_distances.get(rs.stop_order, 0.0),
             "is_waypoint": bool(getattr(rs, "is_waypoint", False)),
             "branch_group": getattr(rs, "branch_group", None)
@@ -587,7 +589,7 @@ def post_sighting():
         gps_verified = None
         gps_distance_km = None
         gps_status = None
-        max_dist_km = 4.0 if is_trip_confirmation else 2.5
+        max_dist_km = 4.0 if is_trip_confirmation else 3.0
         if stop_obj and stop_obj.latitude is not None and stop_obj.longitude is not None:
             if user_lat is not None and user_lon is not None:
                 gps_distance_km = round(haversine_km(user_lat, user_lon, stop_obj.latitude, stop_obj.longitude), 2)
