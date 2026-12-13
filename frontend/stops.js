@@ -50,7 +50,7 @@
               }
             },
             function () {},
-            { enableHighAccuracy: false, timeout: 5000, maximumAge: 15000 }
+            { enableHighAccuracy: false, timeout: 8000, maximumAge: 30000 }
           );
         }).catch(function () {});
       } catch (e) {}
@@ -99,14 +99,84 @@
       });
     }
 
+    function watchPositionWithBest(options, durationMs, stop) {
+      return new Promise(function (resolve) {
+        if (!navigator.geolocation || typeof navigator.geolocation.watchPosition !== "function") {
+          requestPosition(options, durationMs + 1000).then(resolve);
+          return;
+        }
+        var done = false;
+        var watchId = null;
+        var bestFix = null;
+        var lastErrCode = 3;
+
+        function finish(result) {
+          if (done) return;
+          done = true;
+          window.clearTimeout(timer);
+          if (watchId !== null) {
+            try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
+          }
+          resolve(result);
+        }
+
+        var timer = window.setTimeout(function () {
+          if (bestFix) {
+            finish(bestFix);
+          } else {
+            finish({ coords: null, accuracy: null, code: lastErrCode });
+          }
+        }, durationMs);
+
+        try {
+          watchId = navigator.geolocation.watchPosition(
+            function (pos) {
+              if (done) return;
+              if (!pos || !pos.coords || !isFinite(pos.coords.latitude) || !isFinite(pos.coords.longitude)) return;
+              var fix = {
+                coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+                accuracy: isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+                code: 0
+              };
+              if (!bestFix) {
+                bestFix = fix;
+              } else if (fix.accuracy !== null && (bestFix.accuracy === null || fix.accuracy < bestFix.accuracy)) {
+                bestFix = fix;
+              }
+              var fixDist = stopDistanceKm(fix.coords, stop);
+              var crispGps = fix.accuracy !== null && fix.accuracy <= 100;
+              var tightAcc = fix.accuracy !== null && fix.accuracy <= 350;
+              var closeEnough = !isFinite(fixDist) || fixDist <= 2.5;
+              if (crispGps || (tightAcc && closeEnough)) {
+                finish(fix);
+              }
+            },
+            function (err) {
+              if (done) return;
+              var errCode = err && err.code ? err.code : 2;
+              lastErrCode = errCode;
+              if (errCode === 1) {
+                finish({ coords: null, accuracy: null, code: 1 });
+              } else if (bestFix) {
+                finish(bestFix);
+              }
+            },
+            options
+          );
+        } catch (e) {
+          finish(bestFix || { coords: null, accuracy: null, code: 2 });
+        }
+      });
+    }
+
     async function captureOptionalGps(stop) {
       if (!navigator.geolocation) return { coords: null, reason: "unsupported" };
       if (prewarmedGps) {
         var ageMs = Date.now() - prewarmedGps.capturedAt;
-        var preAccOk = prewarmedGps.accuracy !== null && isFinite(prewarmedGps.accuracy) && prewarmedGps.accuracy <= 400;
+        var preAccOk = prewarmedGps.accuracy !== null && isFinite(prewarmedGps.accuracy) && prewarmedGps.accuracy <= 500;
         var preDist = stopDistanceKm(prewarmedGps.coords, stop);
         var preInRange = !isFinite(preDist) || preDist <= 2.5;
-        if (ageMs <= 15000 && preAccOk && preInRange) {
+        if (ageMs <= 20000 && preAccOk && preInRange) {
           return { coords: prewarmedGps.coords, reason: "verified" };
         }
         prewarmedGps = null;
@@ -122,14 +192,14 @@
       } catch (e) {}
 
       var net = await requestPosition(
-        { enableHighAccuracy: false, timeout: 5000, maximumAge: 15000 },
-        isGranted ? 6000 : 90000
+        { enableHighAccuracy: false, timeout: 9000, maximumAge: 30000 },
+        isGranted ? 9500 : 90000
       );
       if (net.code === 1) return { coords: null, reason: "denied" };
 
       if (net.coords) {
         var netDist = stopDistanceKm(net.coords, stop);
-        var isCoarse = net.accuracy === null || !isFinite(net.accuracy) || net.accuracy > 500;
+        var isCoarse = net.accuracy === null || !isFinite(net.accuracy) || net.accuracy > 600;
         var isFarFromStop = isFinite(netDist) && netDist > 2.5;
         if (!isCoarse && !isFarFromStop) {
           prewarmedGps = { coords: net.coords, accuracy: net.accuracy, capturedAt: Date.now() };
@@ -137,9 +207,10 @@
         }
       }
 
-      var gps = await requestPosition(
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
-        11000
+      var gps = await watchPositionWithBest(
+        { enableHighAccuracy: true, timeout: 16000, maximumAge: 15000 },
+        16000,
+        stop
       );
       if (gps.coords) {
         prewarmedGps = { coords: gps.coords, accuracy: gps.accuracy, capturedAt: Date.now() };
@@ -150,8 +221,8 @@
       }
       if (gps.code !== 1) {
         var cached = await requestPosition(
-          { enableHighAccuracy: false, timeout: 2000, maximumAge: 180000 },
-          2500
+          { enableHighAccuracy: false, timeout: 4000, maximumAge: 300000 },
+          4500
         );
         if (cached.coords) {
           prewarmedGps = { coords: cached.coords, accuracy: cached.accuracy, capturedAt: Date.now() };

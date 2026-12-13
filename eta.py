@@ -472,6 +472,43 @@ def check_sighting_service_window(ist_now, is_origin=False, cum_travel_min=0):
     return True, None
 
 
+def consolidate_approaching_buses(route_stops, travel_times, pace_factor, approaching_buses, direction):
+    ordered = sorted(
+        approaching_buses,
+        key=lambda b: (
+            1 if b.get("gps_verified") is False else 0,
+            b["seen_ago_seconds"]
+        )
+    )
+    kept = []
+    for candidate in ordered:
+        c_rs = candidate.get("rs")
+        c_unverified = candidate.get("gps_verified") is False
+        superseded = False
+        for newer in kept:
+            n_rs = newer.get("rs")
+            n_unverified = newer.get("gps_verified") is False
+            if not c_unverified and n_unverified:
+                continue
+            if candidate["seen_ago_seconds"] <= newer["seen_ago_seconds"]:
+                continue
+            if c_rs is None or n_rs is None:
+                continue
+            if relation_along_direction(route_stops, c_rs, n_rs, direction) != "approaching":
+                continue
+            delta_t = candidate["seen_ago_seconds"] - newer["seen_ago_seconds"]
+            seg_sec = graph_span_sum(route_stops, travel_times, c_rs, n_rs) or 0
+            adjusted_seg = seg_sec * pace_factor
+            matches_travel = adjusted_seg > 0 and (0.40 * adjusted_seg <= delta_t <= 1.85 * adjusted_seg)
+            converges_eta = abs(candidate["eta_seconds"] - newer["eta_seconds"]) <= 360
+            if matches_travel or converges_eta:
+                superseded = True
+                break
+        if not superseded:
+            kept.append(candidate)
+    return kept
+
+
 def calculate_eta(route_stop_id, direction='forward'):
     with get_session() as session:
         this_stop = session.get(RouteStop, route_stop_id)
@@ -593,7 +630,8 @@ def calculate_eta(route_stop_id, direction='forward'):
                         "gps_verified": s_gps_verified,
                         "distance_km": 0.1,
                         "seen_ago_seconds": int(elapsed),
-                        "seen_ago_minutes": max(0, round(elapsed / 60))
+                        "seen_ago_minutes": max(0, round(elapsed / 60)),
+                        "rs": sighting_rs
                     })
                 elif elapsed <= 900:
                     passed_sightings.append((elapsed, seen_at_formatted))
@@ -622,7 +660,8 @@ def calculate_eta(route_stop_id, direction='forward'):
                     "gps_verified": s_gps_verified,
                     "distance_km": dist_away_km,
                     "seen_ago_seconds": int(elapsed),
-                    "seen_ago_minutes": max(0, round(elapsed / 60))
+                    "seen_ago_minutes": max(0, round(elapsed / 60)),
+                    "rs": sighting_rs
                 })
             elif eta_seconds >= -180:
                 approaching_buses.append({
@@ -634,7 +673,8 @@ def calculate_eta(route_stop_id, direction='forward'):
                     "gps_verified": s_gps_verified,
                     "distance_km": 0.1,
                     "seen_ago_seconds": int(elapsed),
-                    "seen_ago_minutes": max(0, round(elapsed / 60))
+                    "seen_ago_minutes": max(0, round(elapsed / 60)),
+                    "rs": sighting_rs
                 })
             else:
                 passed_stop_elapsed = elapsed - adjusted_remaining
@@ -750,6 +790,9 @@ def calculate_eta(route_stop_id, direction='forward'):
             }
 
         if approaching_buses:
+            approaching_buses = consolidate_approaching_buses(
+                route_stops, travel_times, pace_factor, approaching_buses, direction
+            )
             approaching_buses.sort(
                 key=lambda b: (
                     1 if b.get("gps_verified") is False else 0,
