@@ -55,7 +55,10 @@
       });
     },
     logScan: function (src) {
-      return request("/analytics/scan?src=" + encodeURIComponent(src || "poster"), { timeoutMs: 6000 });
+      return request("/analytics/scan?src=" + encodeURIComponent(src || "poster"), {
+        timeoutMs: 6000,
+        keepalive: true
+      });
     }
   };
 
@@ -66,6 +69,9 @@
         Accept: "application/json"
       }
     };
+    if (options && options.keepalive) {
+      requestOptions.keepalive = true;
+    }
 
     var timeoutMs = (options && options.timeoutMs) || 45000;
     var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
