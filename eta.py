@@ -472,6 +472,40 @@ def check_sighting_service_window(ist_now, is_origin=False, cum_travel_min=0):
     return True, None
 
 
+def filter_live_arrival_predictions(session, preds):
+    if not preds:
+        return []
+    rs_ids = {p.route_stop_id for p in preds if getattr(p, "route_stop_id", None)}
+    if not rs_ids:
+        return []
+    rs_rows = session.scalars(select(RouteStop).where(RouteStop.id.in_(rs_ids))).all()
+    rs_by_id = {rs.id: rs for rs in rs_rows}
+    route_ids = {rs.route_id for rs in rs_rows}
+    stops_by_route = {}
+    if route_ids:
+        all_rs = session.scalars(
+            select(RouteStop)
+            .where(RouteStop.route_id.in_(route_ids))
+            .order_by(RouteStop.stop_order)
+        ).all()
+        for rs in all_rs:
+            stops_by_route.setdefault(rs.route_id, []).append(rs)
+
+    live_preds = []
+    for p in preds:
+        if getattr(p, "status", None) != "live":
+            continue
+        rs = rs_by_id.get(p.route_stop_id)
+        if rs is None:
+            continue
+        r_stops = stops_by_route.get(rs.route_id) or [rs]
+        direction = getattr(p, "direction", "forward") or "forward"
+        is_origin, _, _, _ = resolve_stop_roles(r_stops, rs, direction)
+        if not is_origin:
+            live_preds.append(p)
+    return live_preds
+
+
 def consolidate_approaching_buses(route_stops, travel_times, pace_factor, approaching_buses, direction):
     ordered = sorted(
         approaching_buses,
@@ -779,7 +813,7 @@ def calculate_eta(route_stop_id, direction='forward'):
 
             return {
                 "status": "scheduled",
-                "eta minutes": cur_mins if cur_mins > 0 else headway_min,
+                "eta minutes": max(0, cur_mins),
                 "clock_time": slots_info["current_slot_time"],
                 "upcoming_text": upcoming_str,
                 "headway_minutes": headway_min,

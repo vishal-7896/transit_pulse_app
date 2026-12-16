@@ -25,7 +25,8 @@ from eta import (
     haversine_km,
     resolve_stop_roles,
     compute_origin_travel_minutes,
-    check_sighting_service_window
+    check_sighting_service_window,
+    filter_live_arrival_predictions
 )
 from auth_middleware import require_auth
 from admin_views import init_admin
@@ -629,13 +630,14 @@ def post_sighting():
 
         update_adaptive_travel_time(session, current_rs, sighting, route_stops, hop_distances, now_utc)
 
-        if gps_verified is not False:
+        if gps_verified is not False and not is_origin_stop:
             try:
                 window_start = now_utc - timedelta(minutes=60)
                 pending_logs = session.scalars(
                     select(PredictionLog).where(
                         PredictionLog.route_stop_id == route_stop_id,
                         PredictionLog.direction == direction,
+                        PredictionLog.status == "live",
                         PredictionLog.actual_arrival_at.is_(None),
                         PredictionLog.predicted_at >= window_start
                     )
@@ -714,7 +716,12 @@ def get_eta(route_stop_id):
     if direction not in ('forward', 'return'):
         direction = 'forward'
     res = calculate_eta(route_stop_id, direction)
-    if isinstance(res, dict) and "eta minutes" in res:
+    if (
+        isinstance(res, dict)
+        and res.get("status") == "live"
+        and not res.get("is_departure")
+        and "eta minutes" in res
+    ):
         try:
             with get_session() as session:
                 log_entry = PredictionLog(
@@ -775,9 +782,10 @@ def record_scan():
 @app.route('/analytics/accuracy', methods=['GET'])
 def get_accuracy_metrics():
     with get_session() as session:
-        evaluated = session.scalars(
+        raw_evaluated = session.scalars(
             select(PredictionLog).where(PredictionLog.error_minutes.is_not(None))
         ).all()
+        evaluated = filter_live_arrival_predictions(session, raw_evaluated)
         poster_scans = session.scalars(select(func.count(PosterScan.id)).where(PosterScan.src == 'poster')).first() or 0
         total_scans = session.scalars(select(func.count(PosterScan.id))).first() or 0
         if not evaluated:

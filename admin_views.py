@@ -23,7 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from dotenv import load_dotenv
 
 from db import get_session
-from eta import compute_hop_distances, route_corridor_totals
+from eta import compute_hop_distances, route_corridor_totals, filter_live_arrival_predictions
 from alchemy_models import (
     engine, Route, Stop, RouteStop, Operator,
     User, Sighting, Feedback, PosterScan, PredictionLog
@@ -339,7 +339,10 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
         elif rs_ids:
             pred_stmt = pred_stmt.where(PredictionLog.route_stop_id.in_(rs_ids))
         window_preds = session.scalars(pred_stmt).all()
-        verified_preds = [p for p in window_preds if p.error_minutes is not None]
+        verified_preds = filter_live_arrival_predictions(
+            session,
+            [p for p in window_preds if p.error_minutes is not None]
+        )
         pred_scope_label = window_label
 
         if not verified_preds and range_key == "today":
@@ -348,7 +351,7 @@ def build_corridor_overview_data(range_key="today", route_id=None, stop_id=None)
                 all_pred_stmt = all_pred_stmt.where(PredictionLog.route_stop_id == filtered_rs.id)
             elif rs_ids:
                 all_pred_stmt = all_pred_stmt.where(PredictionLog.route_stop_id.in_(rs_ids))
-            verified_preds = session.scalars(all_pred_stmt).all()
+            verified_preds = filter_live_arrival_predictions(session, session.scalars(all_pred_stmt).all())
             if verified_preds:
                 pred_scope_label = "all verified logs"
 
