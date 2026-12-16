@@ -294,7 +294,6 @@
     var preselectStopId = params.get("stop");
     if (preselectStopId && !/^\d+$/.test(preselectStopId)) preselectStopId = null;
     var confirmTripParam = params.get("confirm_trip") === "1";
-    var showWaypoints = false;
 
 
     var tickTimer = null;
@@ -875,32 +874,6 @@
       }
     }
 
-    function renderCheckpointToggle(waypointCount) {
-      var head = document.querySelector(".route-section-head");
-      if (!head) return;
-      var btn = document.getElementById("checkpoint-toggle-btn");
-      if (waypointCount <= 0) {
-        if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
-        return;
-      }
-      if (!btn) {
-        btn = document.createElement("button");
-        btn.type = "button";
-        btn.id = "checkpoint-toggle-btn";
-        btn.className = "checkpoint-toggle-btn";
-        btn.addEventListener("click", function () {
-          showWaypoints = !showWaypoints;
-          renderStops();
-        });
-        head.appendChild(btn);
-      }
-      btn.setAttribute("aria-pressed", String(showWaypoints));
-      btn.classList.toggle("is-active", showWaypoints);
-      btn.textContent = showWaypoints
-        ? "Hide checkpoints"
-        : ("Show " + waypointCount + (waypointCount === 1 ? " checkpoint" : " checkpoints"));
-    }
-
     function createRailSpan(extraClass, styleText) {
       var track = document.createElement("span");
       track.className = "rail-track" + (extraClass ? " " + extraClass : "");
@@ -1115,25 +1088,15 @@
         stopsList.classList.remove("has-y-branch");
         emptyCard.classList.remove("is-hidden");
         stopsSubtitle.textContent = "No stops available";
-        renderCheckpointToggle(0);
         return;
       }
 
       emptyCard.classList.add("is-hidden");
 
       var primaryStops = getPrimaryStops();
-      var waypointCount = stops.filter(function (s) { return Boolean(s.is_waypoint); }).length;
-
-      if (preselectStopId) {
-        var preStop = stops.find(function (s) { return String(s.route_stop_id) === String(preselectStopId); });
-        if (preStop && preStop.is_waypoint) showWaypoints = true;
-      }
-
       stopsSubtitle.textContent = primaryStops.length + (primaryStops.length === 1 ? " stop" : " stops");
-      renderCheckpointToggle(waypointCount);
 
-      var visibleStops = showWaypoints ? stops : primaryStops;
-      var layoutItems = buildBranchLayout(visibleStops);
+      var layoutItems = buildBranchLayout(stops);
       layoutItems.forEach(function (item) {
         if (item.type === "bridge") {
           stopsList.appendChild(createBranchBridge(item.kind));
